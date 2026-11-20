@@ -340,7 +340,7 @@ async function generateRoute66Report(type) {
           startDate: "2020-01-01",
           dimensions: "video",
           metrics:
-            "views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,subscribersGained,subscribersLost,likes,comments,shares",
+            "views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,comments,shares",
           filters: `video==${batch.join(",")}`,
           maxResults: 200,
         },
@@ -355,11 +355,9 @@ async function generateRoute66Report(type) {
             watchMinutes: r[2] || 0,
             avgViewDurationSec: Math.round(r[3] || 0),
             avgViewPercentage: Number((r[4] || 0).toFixed(1)),
-            subsGained: r[5] || 0,
-            subsLost: r[6] || 0,
-            likes: r[7] || 0,
-            comments: r[8] || 0,
-            shares: r[9] || 0,
+            likes: r[5] || 0,
+            comments: r[6] || 0,
+            shares: r[7] || 0,
           });
         }
       }
@@ -479,19 +477,18 @@ async function generateRoute66Report(type) {
           ids: "channel==MINE",
           startDate: "2020-01-01",
           dimensions: "month",
-          metrics: "views,estimatedMinutesWatched,subscribersGained",
+          metrics: "views,estimatedMinutesWatched",
           filters: filterStr,
           sort: "month",
         },
         `${type} month batch ${i + 1}`
       );
       if (monthRes?.rows) {
-        for (const [month, views, minutes, subsGained] of monthRes.rows) {
-          const prev = monthTotals.get(month) || { views: 0, minutes: 0, subsGained: 0 };
+        for (const [month, views, minutes] of monthRes.rows) {
+          const prev = monthTotals.get(month) || { views: 0, minutes: 0 };
           monthTotals.set(month, {
             views: prev.views + (views || 0),
             minutes: prev.minutes + (minutes || 0),
-            subsGained: prev.subsGained + (subsGained || 0),
           });
         }
       }
@@ -589,7 +586,6 @@ async function generateRoute66Report(type) {
         month,
         views: data.views,
         watchHours: Number((data.minutes / 60).toFixed(1)),
-        subsGained: data.subsGained,
       }));
   }
 
@@ -602,8 +598,6 @@ async function generateRoute66Report(type) {
   let weightedAvdNumerator = 0;
   let weightedRetentionNumerator = 0;
   let analyticsViewsSum = 0;
-  let totalSubsGained = 0;
-  let totalSubsLost = 0;
   let totalLikes = 0;
   let totalComments = 0;
   let totalShares = 0;
@@ -618,9 +612,6 @@ async function generateRoute66Report(type) {
     const watchHours = Number((watchMinutes / 60).toFixed(1));
     const avgViewDurationSec = a ? a.avgViewDurationSec : 0;
     const avgViewPercentage = a ? a.avgViewPercentage : 0;
-    const subsGained = a ? a.subsGained : 0;
-    const subsLost = a ? a.subsLost : 0;
-    const netSubs = subsGained - subsLost;
     const likes = a ? Math.max(a.likes, v.publicLikes) : v.publicLikes;
     const comments = a ? Math.max(a.comments, v.publicComments) : v.publicComments;
     const shares = a ? a.shares : 0;
@@ -632,8 +623,6 @@ async function generateRoute66Report(type) {
     totalViews += views;
     totalWatchMinutes += watchMinutes;
     totalDurationSec += v.durationSec;
-    totalSubsGained += subsGained;
-    totalSubsLost += subsLost;
     totalLikes += likes;
     totalComments += comments;
     totalShares += shares;
@@ -669,9 +658,6 @@ async function generateRoute66Report(type) {
       avgViewDurationSec,
       avgViewDurationFormatted: formatDuration(avgViewDurationSec),
       avgViewPercentage,
-      subsGained,
-      subsLost,
-      netSubs,
       likes,
       comments,
       shares,
@@ -712,9 +698,6 @@ async function generateRoute66Report(type) {
     weightedAvgViewDurationSec,
     weightedAvgViewDurationFormatted: formatDuration(weightedAvgViewDurationSec),
     weightedAvgViewPercentage,
-    totalSubsGained,
-    totalSubsLost,
-    totalNetSubs: totalSubsGained - totalSubsLost,
     totalLikes,
     totalComments,
     totalShares,
@@ -807,9 +790,6 @@ function buildReportCsv(report) {
   pushRow(["Weighted CTR (%)", s.weightedCtr != null ? `${s.weightedCtr}%` : "N/A"]);
   pushRow(["Avg View Duration", s.weightedAvgViewDurationFormatted || "0:00"]);
   pushRow(["Avg Retention Rate (%)", `${s.weightedAvgViewPercentage ?? 0}%`]);
-  pushRow(["Subscribers Gained", s.totalSubsGained ?? 0]);
-  pushRow(["Subscribers Lost", s.totalSubsLost ?? 0]);
-  pushRow(["Net Subscribers Added", s.totalNetSubs ?? 0]);
   pushRow(["Total Likes", s.totalLikes ?? 0]);
   pushRow(["Total Comments", s.totalComments ?? 0]);
   pushRow(["Total Shares", s.totalShares ?? 0]);
@@ -878,9 +858,6 @@ function buildReportCsv(report) {
     "Comments",
     "Shares",
     "Engagement Rate (%)",
-    "Subscribers Gained",
-    "Subscribers Lost",
-    "Net Subscribers",
   ]);
 
   for (const v of report.videos || []) {
@@ -900,9 +877,6 @@ function buildReportCsv(report) {
       v.comments,
       v.shares,
       `${v.engagementRate}%`,
-      v.subsGained,
-      v.subsLost,
-      v.netSubs,
     ]);
   }
 

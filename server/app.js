@@ -3049,6 +3049,20 @@ app.post("/api/route66-reports/pdf", auth.requireAuth(), async (req, res) => {
     res.send(pdf);
   } catch (err) {
     console.error("[Route66] PDF generation failed:", err);
+    if (err.code === "MISSING_CHROME_DEPS") {
+      const { type = "long", sponsor = "" } = req.body || {};
+      const params = new URLSearchParams({
+        type: type === "shorts" ? "shorts" : "long",
+        theme: "light",
+        autoprint: "1",
+      });
+      if (sponsor && sponsor.trim()) params.set("sponsor", sponsor.trim());
+      return res.status(503).json({
+        error: err.message,
+        code: "MISSING_CHROME_DEPS",
+        printUrl: `/route66-reports/print?${params.toString()}`,
+      });
+    }
     res.status(500).json({ error: `PDF generation failed: ${err.message}` });
   }
 });

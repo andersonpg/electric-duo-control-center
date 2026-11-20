@@ -1,9 +1,27 @@
 "use strict";
 
+const fs = require("fs");
 const crypto = require("crypto");
 const puppeteer = require("puppeteer");
 const db = require("./db");
 const mediaKit = require("./media-kit");
+
+function findSystemChromePath() {
+  if (process.env.PUPPETEER_EXECUTABLE_PATH && fs.existsSync(process.env.PUPPETEER_EXECUTABLE_PATH)) {
+    return process.env.PUPPETEER_EXECUTABLE_PATH;
+  }
+  const candidates = [
+    "/usr/bin/google-chrome",
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "/snap/bin/chromium",
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return undefined;
+}
 
 class RenderQueue {
   constructor() {
@@ -92,7 +110,7 @@ async function generateRoute66Pdf({ userId, type = "long", sponsor = "" }) {
 
       const targetUrl = `http://127.0.0.1:${port}/route66-reports/print?${params.toString()}`;
 
-      browser = await puppeteer.launch({
+      const launchOpts = {
         headless: "new",
         args: [
           "--no-sandbox",
@@ -102,7 +120,25 @@ async function generateRoute66Pdf({ userId, type = "long", sponsor = "" }) {
           "--font-render-hinting=none",
         ],
         timeout: 30000,
-      });
+      };
+      const sysChrome = findSystemChromePath();
+      if (sysChrome) {
+        launchOpts.executablePath = sysChrome;
+      }
+
+      try {
+        browser = await puppeteer.launch(launchOpts);
+      } catch (launchErr) {
+        const msg = String(launchErr?.message || "");
+        if (msg.includes("cannot open shared object file") || msg.includes("Code: 127") || msg.includes("libatk")) {
+          const wrapped = new Error(
+            "Server Chromium is missing OS shared libraries (e.g. libatk-1.0.so.0). Using browser Print-to-PDF fallback."
+          );
+          wrapped.code = "MISSING_CHROME_DEPS";
+          throw wrapped;
+        }
+        throw launchErr;
+      }
 
       const page = await browser.newPage();
       await page.setViewport({ width: 900, height: 1100, deviceScaleFactor: 2 });

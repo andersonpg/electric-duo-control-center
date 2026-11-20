@@ -63,12 +63,15 @@ export default function Route66Reports({
   const [savingConfig, setSavingConfig] = useState(false);
   const [configMsg, setConfigMsg] = useState(null);
 
-  // Table sorting & search
+  // Table sorting, search, & breakdown tab ('long' | 'shorts')
+  const [breakdownTab, setBreakdownTab] = useState(isPrintMode ? printType : "long");
+  const [breakdownLoading, setBreakdownLoading] = useState(false);
   const [sortField, setSortField] = useState("publishedAt");
   const [sortDir, setSortDir] = useState("desc");
   const [searchQuery, setSearchQuery] = useState("");
 
   const currentReport = reports[activeTab];
+  const breakdownReport = reports[breakdownTab];
 
   // Load playlist config on mount (interactive mode)
   useEffect(() => {
@@ -113,6 +116,36 @@ export default function Route66Reports({
       cancelled = true;
     };
   }, [activeTab]);
+
+  // Sync breakdownTab when top activeTab changes
+  useEffect(() => {
+    setBreakdownTab(activeTab);
+  }, [activeTab]);
+
+  // Load breakdownTab report if user switches Individual Video Breakdown tab independently
+  useEffect(() => {
+    if (isPrintMode || reports[breakdownTab]) return;
+    let cancelled = false;
+    setBreakdownLoading(true);
+    fetch(`/api/route66-reports/${breakdownTab}`, { credentials: "same-origin" })
+      .then(async (res) => {
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Failed to load report.");
+        return data;
+      })
+      .then((data) => {
+        if (!cancelled) {
+          setReports((prev) => ({ ...prev, [breakdownTab]: data }));
+          setBreakdownLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setBreakdownLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [breakdownTab, isPrintMode, reports]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -183,6 +216,10 @@ export default function Route66Reports({
       });
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
+        if (errData.code === "MISSING_CHROME_DEPS" && errData.printUrl) {
+          window.open(errData.printUrl, "_blank", "noopener,noreferrer");
+          return;
+        }
         throw new Error(errData.error || "PDF export failed.");
       }
       const blob = await res.blob();
@@ -217,15 +254,16 @@ export default function Route66Reports({
   };
 
   const sortedVideos = useMemo(() => {
-    if (!currentReport?.videos) return [];
+    const sourceReport = isPrintMode ? currentReport : breakdownReport;
+    if (!sourceReport?.videos) return [];
     const q = searchQuery.trim().toLowerCase();
     const filtered = q
-      ? currentReport.videos.filter(
+      ? sourceReport.videos.filter(
           (v) =>
             v.title.toLowerCase().includes(q) ||
             v.youtubeId.toLowerCase().includes(q)
         )
-      : currentReport.videos;
+      : sourceReport.videos;
 
     return [...filtered].sort((a, b) => {
       let va = a[sortField];
@@ -239,7 +277,7 @@ export default function Route66Reports({
       vb = Number(vb ?? -1);
       return sortDir === "asc" ? va - vb : vb - va;
     });
-  }, [currentReport, sortField, sortDir, searchQuery]);
+  }, [isPrintMode, currentReport, breakdownReport, sortField, sortDir, searchQuery]);
 
   // ---------------------------------------------------------------------------
   // PRINT / PDF LAYOUT (Light Sponsor-Ready Executive Format)
@@ -354,13 +392,13 @@ export default function Route66Reports({
 
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
             <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
-              Subscribers Added
+              Series Content Scope
             </div>
-            <div className="text-xl font-extrabold text-emerald-700 mt-0.5">
-              +{formatNumber(s.totalSubsGained)}
+            <div className="text-xl font-extrabold text-slate-900 mt-0.5">
+              {formatNumber(s.videoCount)} Videos
             </div>
-            <div className="text-[10px] text-slate-600 mt-0.5">
-              Net: {s.totalNetSubs >= 0 ? "+" : ""}{formatNumber(s.totalNetSubs)} ({formatNumber(s.totalSubsLost)} lost)
+            <div className="text-[10px] text-slate-600 mt-0.5 truncate">
+              Runtime: {s.totalDurationFormatted || "0:00"}{s.topVideo ? ` · Top: ${formatNumber(s.topVideo.views)} views` : ""}
             </div>
           </div>
 
@@ -538,7 +576,7 @@ export default function Route66Reports({
                 <th className="py-1.5 px-1.5 text-right">Likes</th>
                 <th className="py-1.5 px-1.5 text-right">Comm</th>
                 <th className="py-1.5 px-1.5 text-right">Shares</th>
-                <th className="py-1.5 pl-1.5 text-right">Subs+</th>
+                <th className="py-1.5 pl-1.5 text-right">Eng %</th>
               </tr>
             </thead>
             <tbody>
@@ -566,8 +604,8 @@ export default function Route66Reports({
                   <td className="py-1.5 px-1.5 text-right text-slate-700">{formatNumber(v.likes)}</td>
                   <td className="py-1.5 px-1.5 text-right text-slate-700">{formatNumber(v.comments)}</td>
                   <td className="py-1.5 px-1.5 text-right text-slate-700">{formatNumber(v.shares)}</td>
-                  <td className="py-1.5 pl-1.5 text-right font-semibold text-emerald-700">
-                    +{formatNumber(v.subsGained)}
+                  <td className="py-1.5 pl-1.5 text-right font-semibold text-cyan-700">
+                    {v.engagementRate}%
                   </td>
                 </tr>
               ))}
@@ -854,15 +892,15 @@ export default function Route66Reports({
 
             <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-4">
               <div className="flex items-center justify-between text-slate-400 text-xs font-semibold mb-2">
-                <span>Subscribers Added</span>
-                <Users className="w-4 h-4 text-cyan-400" />
+                <span>Series Content Scope</span>
+                <Film className="w-4 h-4 text-cyan-400" />
               </div>
-              <div className="text-2xl font-extrabold text-emerald-400">
-                +{formatNumber(s.totalSubsGained)}
+              <div className="text-2xl font-extrabold text-slate-100">
+                {formatNumber(s.videoCount)} Videos
               </div>
-              <div className="text-[11px] text-slate-400 mt-1">
-                Net: {s.totalNetSubs >= 0 ? "+" : ""}
-                {formatNumber(s.totalNetSubs)} ({formatNumber(s.totalSubsLost)} lost)
+              <div className="text-[11px] text-slate-400 mt-1 truncate">
+                {s.totalDurationFormatted || "0:00"} total runtime
+                {s.topVideo ? ` · Top: ${formatNumber(s.topVideo.views)} views` : ""}
               </div>
             </div>
 
@@ -1084,7 +1122,7 @@ export default function Route66Reports({
                     <div
                       key={m.month}
                       className="flex-1 flex flex-col items-center gap-1.5 group relative"
-                      title={`${m.month}: ${formatNumber(m.views)} views, ${formatNumber(m.watchHours)} watch hrs, +${m.subsGained} subs`}
+                      title={`${m.month}: ${formatNumber(m.views)} views, ${formatNumber(m.watchHours)} watch hrs`}
                     >
                       <div className="text-[10px] font-bold text-slate-400 group-hover:text-cyan-300">
                         {m.views >= 1000 ? `${(m.views / 1000).toFixed(1)}k` : m.views}
@@ -1105,24 +1143,58 @@ export default function Route66Reports({
 
           {/* Individual Video Breakdown Table */}
           <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-              <div>
-                <h2 className="text-sm font-bold text-slate-200">
-                  Individual Video Breakdown ({sortedVideos.length})
-                </h2>
-                <p className="text-[11px] text-slate-400">
-                  Click any column header to sort
-                </p>
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-4">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-200">
+                    Individual Video Breakdown ({sortedVideos.length})
+                  </h2>
+                  <p className="text-[11px] text-slate-400">
+                    Click any column header to sort
+                  </p>
+                </div>
+
+                <div className="inline-flex bg-slate-950 p-1 rounded-xl border border-slate-800 gap-1 self-start">
+                  <button
+                    onClick={() => setBreakdownTab("long")}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                      breakdownTab === "long"
+                        ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/30"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    <Film className="w-3.5 h-3.5" />
+                    <span>Long Form Videos</span>
+                  </button>
+                  <button
+                    onClick={() => setBreakdownTab("shorts")}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                      breakdownTab === "shorts"
+                        ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/30"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    <Zap className="w-3.5 h-3.5" />
+                    <span>Shorts</span>
+                  </button>
+                </div>
               </div>
+
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Filter videos by title…"
-                className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-200 placeholder-slate-500 w-full sm:w-64 focus:outline-none focus:border-cyan-500"
+                className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-200 placeholder-slate-500 w-full md:w-64 focus:outline-none focus:border-cyan-500"
               />
             </div>
 
+            {breakdownLoading && !breakdownReport ? (
+              <div className="py-10 flex items-center justify-center gap-2 text-xs text-slate-400">
+                <div className="animate-spin rounded-full h-5 w-5 border-t-2 border-b-2 border-cyan-400" />
+                <span>Loading {breakdownTab === "shorts" ? "Shorts" : "Long Form Videos"}…</span>
+              </div>
+            ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
@@ -1228,20 +1300,12 @@ export default function Route66Reports({
                         <span>Shares</span>
                       </button>
                     </th>
-                    <th className="py-2.5 px-2 text-right">
+                    <th className="py-2.5 pl-2 text-right">
                       <button
                         onClick={() => toggleSort("engagementRate")}
                         className="inline-flex items-center gap-1 hover:text-slate-200"
                       >
                         <span>Eng %</span>
-                      </button>
-                    </th>
-                    <th className="py-2.5 pl-2 text-right">
-                      <button
-                        onClick={() => toggleSort("netSubs")}
-                        className="inline-flex items-center gap-1 hover:text-slate-200"
-                      >
-                        <span>Net Subs</span>
                         <ArrowUpDown className="w-3 h-3" />
                       </button>
                     </th>
@@ -1302,17 +1366,15 @@ export default function Route66Reports({
                       <td className="py-2.5 px-2 text-right text-slate-300">
                         {formatNumber(v.shares)}
                       </td>
-                      <td className="py-2.5 px-2 text-right text-cyan-300 font-semibold">
+                      <td className="py-2.5 pl-2 text-right text-cyan-300 font-semibold">
                         {v.engagementRate}%
-                      </td>
-                      <td className="py-2.5 pl-2 text-right font-bold text-emerald-400">
-                        {v.netSubs >= 0 ? `+${formatNumber(v.netSubs)}` : formatNumber(v.netSubs)}
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+            )}
           </div>
         </>
       )}

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.7.1] - 2026-11-20
+
+### Changed & Fixed
+- **Route 66 Reports PDF Fallback & System Chrome Detection**:
+  - Updated `server/route66-pdf.js` to detect system Chromium/Chrome (`PUPPETEER_EXECUTABLE_PATH` or standard Linux paths) and return a structured `MISSING_CHROME_DEPS` response when Puppeteer's bundled Chromium is missing OS shared libraries (e.g., `libatk-1.0.so.0`).
+  - Updated `Route66Reports.jsx` and `Route66Print.jsx` to automatically open `/route66-reports/print?...&autoprint=1` and trigger the browser's Print / Save as PDF dialog as a seamless fallback.
+- **Removed Subscribers Added Metric**:
+  - Removed `subscribersGained`, `subscribersLost`, and `netSubs` from `server/route66-reports.js` (summary, per-video, monthly trend, and CSV export) as well as `Route66Reports.jsx` (KPI cards, print view, and tables), replacing the 6th KPI card with **Series Content Scope**.
+- **Individual Video Breakdown Tabs**:
+  - Added **Long Form Videos** and **Shorts** tabs directly in the **Individual Video Breakdown** section of `Route66Reports.jsx`, allowing independent switching between Long-Form and Shorts video tables.
+
 ## [2.7.0] - 2026-11-20
 
 ### Added
