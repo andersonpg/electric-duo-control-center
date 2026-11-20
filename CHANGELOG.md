@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.7.0] - 2026-11-20
+
+### Added
+- **Route 66 Recharged Sponsor Analytics Reports (Analytics → Route 66 Reports)**:
+  - Added two dedicated playlist-driven analytics reports under the Analytics menu: **Long-Form Route 66 Series** (`PLfA2RnLckJA1r576ev5l110UhpDYoKlcC`) and **Route 66 Recharged Shorts** (`PLb-h5mQ-TlOg`), with configurable playlist IDs persisted in `app_settings`.
+  - Built `server/route66-reports.js` to fetch playlist items and video metadata from YouTube Data API v3, merge live YouTube Analytics API v2 metrics (views, watch time, average view duration, retention percentage, subscribers gained/lost/net, likes, comments, shares, age/gender demographics, buying power brackets, top geographies, traffic sources, device breakdown, and monthly trends), and join local Reach metrics (impressions & CTR) from `video_reach_daily`.
+  - Added SQLite snapshot caching (`route66_reports` table in `server/db.js`) with on-demand live refresh (`POST /api/route66-reports/:type/refresh`).
+  - Added sponsor-ready CSV download (`GET /api/route66-reports/:type/csv`) containing playlist summary KPIs, audience demographics, top countries, traffic sources, device mix, and individual video rows.
+  - Built `server/route66-pdf.js` and `frontend/src/Route66Print.jsx` (`/route66-reports/print` + `POST /api/route66-reports/pdf`) using Puppeteer for clean, formatted Letter PDF export with optional sponsor header customization.
+  - Added `frontend/src/Route66Reports.jsx` with interactive KPI cards, demographic/geography/traffic/device breakdowns, monthly trend chart, and sortable/filterable individual video table.
+
 ## [2.6.2] - 2026-10-25
 
 ### Added

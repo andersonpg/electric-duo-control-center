@@ -365,6 +365,14 @@ articleDb.exec(`
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
   );
   CREATE INDEX IF NOT EXISTS idx_media_kit_presets_name ON media_kit_presets(name);
+
+  CREATE TABLE IF NOT EXISTS route66_reports (
+    report_type TEXT PRIMARY KEY,
+    playlist_id TEXT NOT NULL,
+    playlist_title TEXT,
+    report_json TEXT NOT NULL,
+    generated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
 `);
 
 function addColumnIfNotExists(targetDb, table, column, definition) {

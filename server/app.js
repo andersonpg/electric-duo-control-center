@@ -2958,6 +2958,101 @@ app.post("/api/media-kit/pdf", auth.requireAuth(), async (req, res, next) => {
   }
 });
 
+// 8. Route 66 Recharged Analytics Reports (Long-Form & Shorts)
+const route66Reports = require("./route66-reports");
+const route66Pdf = require("./route66-pdf");
+
+app.get("/api/route66-reports/config", auth.requireAuth(), (req, res) => {
+  res.json({
+    playlists: route66Reports.getConfiguredPlaylistIds(),
+    defaults: route66Reports.DEFAULT_PLAYLISTS,
+  });
+});
+
+app.put("/api/route66-reports/config", auth.requireAuth(), (req, res) => {
+  try {
+    const { type, playlistId } = req.body || {};
+    const savedId = route66Reports.updateConfiguredPlaylistId(type, playlistId);
+    res.json({
+      success: true,
+      type,
+      playlistId: savedId,
+      playlists: route66Reports.getConfiguredPlaylistIds(),
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get("/api/route66-reports/:type", auth.requireAuth(), async (req, res) => {
+  try {
+    const type = req.params.type;
+    if (type !== "long" && type !== "shorts") {
+      return res.status(400).json({ error: "Report type must be 'long' or 'shorts'." });
+    }
+    const forceRefresh = req.query.refresh === "true" || req.query.refresh === "1";
+    const report = await route66Reports.getOrGenerateReport(type, forceRefresh);
+    res.json(report);
+  } catch (err) {
+    console.error(`[Route66] Error loading ${req.params.type} report:`, err);
+    res.status(500).json({ error: err.message || "Failed to load Route 66 report." });
+  }
+});
+
+app.post("/api/route66-reports/:type/refresh", auth.requireAuth(), async (req, res) => {
+  try {
+    const type = req.params.type;
+    if (type !== "long" && type !== "shorts") {
+      return res.status(400).json({ error: "Report type must be 'long' or 'shorts'." });
+    }
+    const report = await route66Reports.generateRoute66Report(type);
+    res.json(report);
+  } catch (err) {
+    console.error(`[Route66] Error refreshing ${req.params.type} report:`, err);
+    res.status(500).json({ error: err.message || "Failed to refresh Route 66 report." });
+  }
+});
+
+app.get("/api/route66-reports/:type/csv", auth.requireAuth(), async (req, res) => {
+  try {
+    const type = req.params.type;
+    if (type !== "long" && type !== "shorts") {
+      return res.status(400).json({ error: "Report type must be 'long' or 'shorts'." });
+    }
+    const report = await route66Reports.getOrGenerateReport(type, false);
+    const csv = route66Reports.buildReportCsv(report);
+    const dateStr = new Date().toISOString().split("T")[0];
+    const filename = `route66-${type === "shorts" ? "shorts" : "long-form"}-analytics-${dateStr}.csv`;
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    res.send(csv);
+  } catch (err) {
+    console.error(`[Route66] CSV export failed for ${req.params.type}:`, err);
+    res.status(500).json({ error: err.message || "CSV export failed." });
+  }
+});
+
+app.post("/api/route66-reports/pdf", auth.requireAuth(), async (req, res) => {
+  try {
+    const { type = "long", sponsor = "" } = req.body || {};
+    if (type !== "long" && type !== "shorts") {
+      return res.status(400).json({ error: "Report type must be 'long' or 'shorts'." });
+    }
+    const userId = req.user ? req.user.id : 1;
+    const { pdf, filename } = await route66Pdf.generateRoute66Pdf({
+      userId,
+      type,
+      sponsor,
+    });
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    res.send(pdf);
+  } catch (err) {
+    console.error("[Route66] PDF generation failed:", err);
+    res.status(500).json({ error: `PDF generation failed: ${err.message}` });
+  }
+});
+
 /* ---------------- static files & SPA fallback ---------------- */
 
 app.get("/login.html", (req, res) => res.sendFile(path.join(PUBLIC_DIR, "login.html")));

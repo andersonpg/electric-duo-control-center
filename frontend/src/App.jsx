@@ -16,6 +16,7 @@ import {
   Layers,
   FileText,
   Briefcase,
+  MapPin,
 } from "lucide-react";
 import PlanChecklist from "./PlanChecklist";
 import ArticleGenerator from "./ArticleGenerator";
@@ -26,6 +27,8 @@ import ChannelHealth from "./ChannelHealth";
 import CompetitorComparison from "./CompetitorComparison";
 import MediaKit from "./MediaKit";
 import MediaKitPrint from "./MediaKitPrint";
+import Route66Reports from "./Route66Reports";
+import Route66Print from "./Route66Print";
 import AdminSettings from "./AdminSettings";
 import pkg from "../package.json";
 
@@ -126,6 +129,10 @@ export default function App() {
     return <MediaKitPrint currentUser={currentUser} />;
   }
 
+  if (typeof window !== "undefined" && window.location.pathname === "/route66-reports/print") {
+    return <Route66Print currentUser={currentUser} />;
+  }
+
   if (isLoadingUser) {
     return (
       <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center">
@@ -139,7 +146,11 @@ export default function App() {
 
   const isContentActive = activeModule === "article" || activeModule === "fathom";
   const isVideoAuditActive = activeModule === "audit" || activeModule === "transcripts";
-  const isAnalyticsActive = activeModule === "channel" || activeModule === "comparison" || activeModule === "media-kit";
+  const isAnalyticsActive =
+    activeModule === "channel" ||
+    activeModule === "comparison" ||
+    activeModule === "media-kit" ||
+    activeModule === "route66";
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-cyan-500 selection:text-slate-950">
@@ -321,6 +332,8 @@ export default function App() {
                 <Users className="w-3.5 h-3.5" />
               ) : activeModule === "media-kit" ? (
                 <Briefcase className="w-3.5 h-3.5" />
+              ) : activeModule === "route66" ? (
+                <MapPin className="w-3.5 h-3.5" />
               ) : (
                 <Activity className="w-3.5 h-3.5" />
               )}
@@ -331,6 +344,8 @@ export default function App() {
                   ? "Competitors"
                   : activeModule === "media-kit"
                   ? "Media Kit"
+                  : activeModule === "route66"
+                  ? "Route 66 Reports"
                   : "Analytics"}
               </span>
               <ChevronDown className={`w-3 h-3 transition-transform ${openDropdown === "analytics" ? "rotate-180" : ""}`} />
@@ -380,6 +395,21 @@ export default function App() {
                   <div>
                     <div>Media Kit</div>
                     <div className="text-[10px] font-normal text-slate-400">Sales deck for sponsors & partners</div>
+                  </div>
+                </button>
+
+                <button
+                  onClick={() => handleModuleSwitch("route66")}
+                  className={`flex items-center gap-2.5 w-full text-left px-3 py-2.5 rounded-xl text-xs font-bold transition-all ${
+                    activeModule === "route66"
+                      ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/30"
+                      : "text-slate-300 hover:bg-slate-800/80 hover:text-white"
+                  }`}
+                >
+                  <MapPin className="w-4 h-4 text-cyan-400 shrink-0" />
+                  <div>
+                    <div>Route 66 Reports</div>
+                    <div className="text-[10px] font-normal text-slate-400">Long-form &amp; Shorts sponsor analytics</div>
                   </div>
                 </button>
               </div>
@@ -543,6 +573,18 @@ export default function App() {
           </button>
 
           <button
+            onClick={() => handleModuleSwitch("route66")}
+            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold text-left ${
+              activeModule === "route66"
+                ? "bg-gradient-to-r from-cyan-500 to-blue-600 text-slate-950"
+                : "text-slate-300 hover:bg-slate-800"
+            }`}
+          >
+            <MapPin className="w-4 h-4" />
+            <span>Route 66 Reports</span>
+          </button>
+
+          <button
             onClick={() => handleModuleSwitch("admin")}
             className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-bold text-left ${
               activeModule === "admin"
@@ -597,6 +639,7 @@ export default function App() {
         )}
         {activeModule === "comparison" && <CompetitorComparison currentUser={currentUser} />}
         {activeModule === "media-kit" && <MediaKit currentUser={currentUser} />}
+        {activeModule === "route66" && <Route66Reports currentUser={currentUser} />}
         {activeModule === "admin" && <AdminSettings currentUser={currentUser} />}
       </main>
     </div>
