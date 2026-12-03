@@ -80,69 +80,79 @@ The xCloud site deployment uses a `manual_public` Git integration targeting `htt
 
 ## 4. Exact Step-by-Step Deployment via xCloud
 
-Deployments are executed using the xCloud MCP tools.
+Deployments are executed using the `xcloud` MCP `execute` tool (always run the preview call **without** `confirm: true` first to avoid pre-tool security hook blocks).
 
-### Step 1: Trigger Git Deployment
-Call MCP tool `sites_git_deploy`:
+### Step 1: Preview Git Deployment (get confirmation fingerprint)
+Call MCP tool `execute`:
 - **Server**: `xcloud`
-- **Tool**: `sites_git_deploy`
+- **Tool**: `execute`
 - **Arguments**:
   ```json
   {
-    "uuid": "da07e2db-75fa-4207-a1f8-0d6bef4112c5",
-    "confirm": true
+    "operation": "sites.git.deploy",
+    "params": {
+      "uuid": "da07e2db-75fa-4207-a1f8-0d6bef4112c5"
+    }
   }
   ```
-Expected response: HTTP 202 `{"success": true, "message": "Site deployment queued"}`.
+Extract `preview.fingerprint` from the `200` preview response.
 
-### Step 2: Poll Deployment Progress
-Call MCP tool `sites_events`:
+### Step 2: Confirm Git Deployment
+Call MCP tool `execute` with `confirm: true` and the `fingerprint` from Step 1:
 - **Server**: `xcloud`
-- **Tool**: `sites_events`
+- **Tool**: `execute`
 - **Arguments**:
   ```json
   {
-    "uuid": "da07e2db-75fa-4207-a1f8-0d6bef4112c5",
-    "page": 1,
-    "per_page": 5
+    "operation": "sites.git.deploy",
+    "params": {
+      "uuid": "da07e2db-75fa-4207-a1f8-0d6bef4112c5"
+    },
+    "confirm": true,
+    "fingerprint": "<fingerprint_from_step_1>"
   }
   ```
-Locate the topmost deployment event (type `deployment`). Extract its `uuid` (e.g. `task_uuid`).
+Expected response: HTTP 202 `{"success": true, "message": "Site deployment queued", "data": {"task_uuid": "..."}}`.
 
-### Step 3: Inspect Deployment Event Logs
-Call MCP tool `sites_events_show`:
+### Step 3: Poll Deployment Event Logs
+Wait ~15 seconds, then call MCP tool `execute`:
 - **Server**: `xcloud`
-- **Tool**: `sites_events_show`
+- **Tool**: `execute`
 - **Arguments**:
   ```json
   {
-    "uuid": "da07e2db-75fa-4207-a1f8-0d6bef4112c5",
-    "task_uuid": "<task_uuid_from_step_2>"
+    "operation": "sites.events.show",
+    "params": {
+      "uuid": "da07e2db-75fa-4207-a1f8-0d6bef4112c5",
+      "task_uuid": "<task_uuid_from_step_2>"
+    }
   }
   ```
-Verify:
-- `status`: `"finished"`
+Repeat every ~15 seconds until `status === "finished"`. Verify:
 - `exit_code`: `0`
-- Log output contains: `XCLOUD_DEPLOYED_COMMIT`, `PM2 app started`, and `Deployment complete.`
+- `output` contains: `XCLOUD_DEPLOYED_COMMIT`, `PM2 app started`, and `Deployment complete.`
 
-### Step 4: Verify Live Server Status
+### Step 4: Purge Edge Cache
+Call MCP tool `execute`:
+- **Server**: `xcloud`
+- **Tool**: `execute`
+- **Arguments**:
+  ```json
+  {
+    "operation": "sites.cache.purge",
+    "params": {
+      "uuid": "da07e2db-75fa-4207-a1f8-0d6bef4112c5"
+    }
+  }
+  ```
+Ensures edge caches immediately serve the newly compiled bundle and HTML templates.
+
+### Step 5: Verify Live Server Status
 Verify that the server is serving traffic cleanly:
 ```bash
 curl -I https://cc.theelectricduo.com
 ```
-Confirm HTTP 200/302 response with active Cloudflare / Nginx headers.
-
-### Step 5: Purge Edge Cache
-Call MCP tool `sites_cache_purge`:
-- **Server**: `xcloud`
-- **Tool**: `sites_cache_purge`
-- **Arguments**:
-  ```json
-  {
-    "uuid": "da07e2db-75fa-4207-a1f8-0d6bef4112c5"
-  }
-  ```
-Ensures edge caches immediately serve the newly compiled bundle and HTML templates.
+Confirm HTTP 200/302 response with active Cloudflare / Nginx headers and current `last-modified` timestamp.
 
 ---
 
