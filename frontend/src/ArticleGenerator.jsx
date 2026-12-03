@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Header from "./Header";
 import AISettings from "./AISettings";
 import CatalogTable from "./CatalogTable";
@@ -22,6 +22,8 @@ export default function ArticleGenerator({ currentUser }) {
   const [isTemplateModalOpen, setIsTemplateModalOpen] = useState(false);
 
   const [toastMessage, setToastMessage] = useState(null);
+  const pendingUpdatesRef = useRef({});
+  const searchMountedRef = useRef(false);
 
   const showToast = (msg, type = "info") => {
     setToastMessage({ msg, type });
@@ -29,9 +31,25 @@ export default function ArticleGenerator({ currentUser }) {
   };
 
   useEffect(() => {
-    fetchVideos();
     fetchTemplates();
     fetchSettings();
+    return () => {
+      Object.keys(pendingUpdatesRef.current).forEach((id) => {
+        flushVideoUpdate(id);
+      });
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!searchMountedRef.current) {
+      searchMountedRef.current = true;
+      fetchVideos();
+      return;
+    }
+    const timer = setTimeout(() => {
+      fetchVideos();
+    }, 250);
+    return () => clearTimeout(timer);
   }, [searchQuery, statusFilter, categoryFilter, privacyTab]);
 
   const fetchVideos = async () => {
@@ -123,21 +141,35 @@ export default function ArticleGenerator({ currentUser }) {
     }
   };
 
-  const handleUpdateVideo = async (id, updates) => {
-    setVideos((prev) =>
-      prev.map((v) => (v.youtube_id === id ? { ...v, ...updates } : v))
-    );
+  const flushVideoUpdate = async (id) => {
+    const entry = pendingUpdatesRef.current[id];
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    const payload = entry.updates;
+    delete pendingUpdatesRef.current[id];
 
     try {
       await fetch(`/api/videos/${id}`, {
         method: "PATCH",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(updates),
+        body: JSON.stringify(payload),
       });
     } catch (err) {
       console.error("Failed to update video:", err);
     }
+  };
+
+  const handleUpdateVideo = (id, updates) => {
+    setVideos((prev) =>
+      prev.map((v) => (v.youtube_id === id ? { ...v, ...updates } : v))
+    );
+
+    const existing = pendingUpdatesRef.current[id];
+    if (existing) clearTimeout(existing.timer);
+    const mergedUpdates = { ...(existing?.updates || {}), ...updates };
+    const timer = setTimeout(() => flushVideoUpdate(id), 500);
+    pendingUpdatesRef.current[id] = { timer, updates: mergedUpdates };
   };
 
   const handleSaveTemplate = async (templateData) => {

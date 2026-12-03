@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.7.2] - 2026-12-03
+
+### Fixed
+- **API Rate Limit Exhaustion ("Too many API requests")**:
+  - Debounced per-keystroke `PATCH /api/videos/:id` updates (500ms per video with unmount flush) and search filter reloads (250ms) in `frontend/src/ArticleGenerator.jsx` so typing custom notes or searching no longer fires hundreds of requests in seconds.
+  - Updated `server/app.js` `trust proxy` from `1` to `2` (Cloudflare -> Nginx -> Node.js) so `req.ip` resolves to the client IP rather than the shared Cloudflare edge IP.
+  - Increased `apiLimiter` capacity in `server/app.js` from `300` to `1500` requests per 15-minute window to accommodate normal interactive dashboard usage without blocking Article Generator, OAuth, or Admin connection tests.
+
 ## [2.7.1] - 2026-11-20
 
 ### Changed & Fixed

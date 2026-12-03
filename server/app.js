@@ -36,7 +36,8 @@ const {
 const termsPath = path.join(__dirname, "..", "ev_terms.json");
 
 const app = express();
-app.set("trust proxy", 1);
+// Traffic arrives via Cloudflare -> Nginx -> Node (2 proxy hops)
+app.set("trust proxy", 2);
 
 app.use(
   helmet({
@@ -76,7 +77,7 @@ const loginLimiter = rateLimit({
 
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 300,
+  max: 1500,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: "Too many API requests, please try again later." },
