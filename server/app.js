@@ -2064,10 +2064,23 @@ app.post("/api/videos/:videoId/restore-description", auth.requireAuth(), async (
 
 const youtubeAnalytics = require("./youtube-analytics");
 
+const ALLOWED_OAUTH_RETURN_MODULES = new Set([
+  "admin",
+  "channel",
+  "audit",
+  "route66",
+  "media-kit",
+  "comparison",
+  "transcripts",
+]);
+
 app.get("/api/auth/google", auth.requireAuth(), auth.requireAdmin(), (req, res) => {
   try {
     const token = req.cookies ? req.cookies[auth.SESSION_COOKIE] : null;
-    const state = crypto.randomBytes(24).toString("hex");
+    const rawReturn = String(req.query.returnTo || "admin").trim();
+    const safeReturn = ALLOWED_OAUTH_RETURN_MODULES.has(rawReturn) ? rawReturn : "admin";
+    const nonce = crypto.randomBytes(24).toString("hex");
+    const state = `${nonce}:${safeReturn}`;
     auth.setSessionOAuthState(token, state);
     const url = youtubeAnalytics.generateAuthUrl(state);
     res.redirect(url);
@@ -2086,19 +2099,25 @@ app.get("/api/auth/google/callback", auth.requireAuth(), auth.requireAdmin(), as
     return res.status(400).send(`<html><body style="background:#020617;color:#f87171;font-family:sans-serif;padding:40px;"><h2>Invalid OAuth State</h2><p>Invalid or expired OAuth state token. Reconnect rejected for security.</p><a href="/?module=admin" style="color:#38bdf8;">Return to Admin Settings</a></body></html>`);
   }
 
+  const stateParts = String(state).split(":");
+  const returnModule =
+    stateParts.length > 1 && ALLOWED_OAUTH_RETURN_MODULES.has(stateParts[1])
+      ? stateParts[1]
+      : "admin";
+
   if (error) {
-    return res.redirect(`/?module=admin&oauth_error=${encodeURIComponent(error)}`);
+    return res.redirect(`/?module=${returnModule}&oauth_error=${encodeURIComponent(error)}`);
   }
   if (!code) {
-    return res.redirect(`/?module=admin&oauth_error=no_code`);
+    return res.redirect(`/?module=${returnModule}&oauth_error=no_code`);
   }
 
   try {
     await youtubeAnalytics.handleAuthCallback(code);
-    res.redirect(`/?module=admin&oauth_success=true`);
+    res.redirect(`/?module=${returnModule}&oauth_success=true`);
   } catch (err) {
     console.error("OAuth callback error:", err);
-    res.redirect(`/?module=admin&oauth_error=${encodeURIComponent(err.message)}`);
+    res.redirect(`/?module=${returnModule}&oauth_error=${encodeURIComponent(err.message)}`);
   }
 });
 

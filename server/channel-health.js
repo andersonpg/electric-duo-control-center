@@ -4,7 +4,14 @@ const { GoogleGenAI } = require("@google/genai");
 const { google } = require("googleapis");
 const db = require("./db").articleDb;
 const { getGeminiApiKey, DEFAULT_GEMINI_MODEL } = require("./gemini");
-const { isOAuthConnected, getAuthenticatedClient } = require("./youtube-analytics");
+const {
+  isOAuthConnected,
+  getAuthenticatedClient,
+  isInvalidGrantError,
+  markOAuthInvalidGrant,
+  clearOAuthError,
+  getOAuthError,
+} = require("./youtube-analytics");
 const {
   getChannelReachSummary,
   getReachStatus,
@@ -156,6 +163,14 @@ async function deriveCategoryBenchmarks(periodDays = 365) {
   }
 
   if (!data || !data.rows || data.rows.length === 0) {
+    const oauthErr = getOAuthError();
+    if (oauthErr) {
+      return {
+        success: false,
+        oauthExpired: true,
+        error: "Google OAuth session expired (invalid_grant). Reconnect Google OAuth in Admin Settings first.",
+      };
+    }
     return { success: false, error: "No per-video analytics rows were returned for this window." };
   }
 
@@ -917,6 +932,16 @@ async function captureSnapshot(periodDays = 28) {
   const snapshotDate = new Date().toISOString().split("T")[0];
   const report = await getChannelHealthReport(periodDays);
 
+  if (!report.isLiveStudioData) {
+    return {
+      success: false,
+      oauthExpired: !!report.oauthError,
+      error:
+        report.oauthError?.message ||
+        "YouTube Analytics returned no live data. Please reconnect Google OAuth in Admin Settings before pulling a snapshot.",
+    };
+  }
+
   const insertChannelSnapStmt = db.prepare(`
     INSERT INTO channel_snapshots (snapshot_date, period_days, views, watch_time_hours, subs_gained, subs_lost, net_subs, avg_ctr, avg_retention, traffic_share_json, raw_data_json)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -927,7 +952,7 @@ async function captureSnapshot(periodDays = 28) {
     periodDays,
     report.scorecard.views.value,
     report.scorecard.watchTimeHours.value,
-    report.scorecard.netSubs.value + 50,
+    (report.scorecard.netSubs.value || 0) + 50,
     50,
     report.scorecard.netSubs.value,
     report.scorecard.avgCtr.value,
@@ -975,11 +1000,16 @@ function isLongForm(video) {
   return sec > SHORTS_MAX_SEC;
 }
 
-async function queryAnalytics(ytAnalytics, params, label) {
+async function queryAnalytics(ytAnalytics, params, label, onAuthError = null) {
   try {
     const res = await ytAnalytics.reports.query(params);
+    clearOAuthError();
     return res.data || null;
   } catch (err) {
+    if (isInvalidGrantError(err)) {
+      markOAuthInvalidGrant(err);
+      if (typeof onAuthError === "function") onAuthError(err);
+    }
     console.warn(`YouTube Analytics query failed (${label}):`, err.message);
     return null;
   }
@@ -1257,6 +1287,7 @@ async function getChannelHealthReport(periodDays = 28) {
   let longFormCurrVideos = null;
   let longFormPriorVideos = null;
   let durationMap = new Map();
+  let detectedInvalidGrant = false;
 
   if (auth) {
     const ytAnalytics = google.youtubeAnalytics({ version: "v2", auth });
@@ -1267,6 +1298,10 @@ async function getChannelHealthReport(periodDays = 28) {
       const count = chRes.data?.items?.[0]?.statistics?.subscriberCount;
       if (count) totalSubscribers = parseInt(count, 10);
     } catch (e) {
+      if (isInvalidGrantError(e)) {
+        markOAuthInvalidGrant(e);
+        detectedInvalidGrant = true;
+      }
       console.warn("Could not fetch channel subscriber count:", e.message);
     }
 
@@ -1324,6 +1359,15 @@ async function getChannelHealthReport(periodDays = 28) {
   }
 
   const isLive = !!longFormCurrRow;
+  const storedOAuthErr = !isLive ? getOAuthError() : null;
+  const oauthError =
+    detectedInvalidGrant || storedOAuthErr
+      ? {
+          code: "invalid_grant",
+          message:
+            "Your Google / YouTube OAuth session has expired or been revoked (invalid_grant). Reconnect Google OAuth to restore live Channel Health, Retention, and Reach metrics.",
+        }
+      : null;
 
   // ---- 1. Scorecard (measured only, long-form video-on-demand content only:
   // Shorts and Live are excluded via YouTube's own creatorContentType
@@ -1611,6 +1655,8 @@ async function getChannelHealthReport(periodDays = 28) {
     uploadsPriorPeriod,
     unavailableMetrics,
     isLiveStudioData: isLive,
+    isOAuthConfigured: isOAuthConnected(),
+    oauthError,
     reachStatus,
     shortsThresholdSec: SHORTS_MAX_SEC,
   };

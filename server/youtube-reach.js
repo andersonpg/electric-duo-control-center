@@ -1,7 +1,13 @@
 "use strict";
 
 const { google } = require("googleapis");
-const { getAuthenticatedClient, isOAuthConnected } = require("./youtube-analytics");
+const {
+  getAuthenticatedClient,
+  isOAuthConnected,
+  isInvalidGrantError,
+  markOAuthInvalidGrant,
+  clearOAuthError,
+} = require("./youtube-analytics");
 const db = require("./db").articleDb;
 
 const REPORT_TYPE_ID = "channel_reach_basic_a1";
@@ -44,9 +50,18 @@ async function ensureReachJob() {
     try {
       const existing = await ytReporting.jobs.get({ jobId });
       if (existing.data && existing.data.id) {
+        clearOAuthError();
         return { success: true, jobId, created: false };
       }
     } catch (e) {
+      if (isInvalidGrantError(e)) {
+        markOAuthInvalidGrant(e);
+        return {
+          success: false,
+          oauthExpired: true,
+          error: "Google OAuth session expired or was revoked (invalid_grant). Click 'Reconnect Google OAuth' to sign in again.",
+        };
+      }
       console.warn(`Saved reach job ${jobId} not found or inaccessible, querying list:`, e.message);
     }
   }
@@ -54,6 +69,7 @@ async function ensureReachJob() {
   // 2. Query existing jobs on the channel
   try {
     const listRes = await ytReporting.jobs.list({});
+    clearOAuthError();
     const jobs = listRes.data?.jobs || [];
     const found = jobs.find((j) => j.reportTypeId === REPORT_TYPE_ID);
 
@@ -81,6 +97,14 @@ async function ensureReachJob() {
     console.log(`YouTube Reporting API job created successfully: ${jobId}`);
     return { success: true, jobId, created: true, job: createRes.data };
   } catch (err) {
+    if (isInvalidGrantError(err)) {
+      markOAuthInvalidGrant(err);
+      return {
+        success: false,
+        oauthExpired: true,
+        error: "Google OAuth session expired or was revoked (invalid_grant). Click 'Reconnect Google OAuth' to sign in again.",
+      };
+    }
     console.error("Failed to ensure YouTube reach reporting job:", err.message);
     return { success: false, error: err.message };
   }
@@ -109,7 +133,11 @@ async function syncReachReports() {
 
   const jobInfo = await ensureReachJob();
   if (!jobInfo.success || !jobInfo.jobId) {
-    return { success: false, error: jobInfo.error || "Could not resolve reach job." };
+    return {
+      success: false,
+      oauthExpired: !!jobInfo.oauthExpired,
+      error: jobInfo.error || "Could not resolve reach job.",
+    };
   }
 
   const jobId = jobInfo.jobId;
@@ -222,6 +250,14 @@ async function syncReachReports() {
       message: `Successfully ingested ${pendingReports.length} report(s) (${totalRowsIngested} daily video records).`,
     };
   } catch (err) {
+    if (isInvalidGrantError(err)) {
+      markOAuthInvalidGrant(err);
+      return {
+        success: false,
+        oauthExpired: true,
+        error: "Google OAuth session expired or was revoked (invalid_grant). Click 'Reconnect Google OAuth' to sign in again.",
+      };
+    }
     console.error("Error syncing YouTube reach reports:", err.message);
     return { success: false, error: err.message };
   }

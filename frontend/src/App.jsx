@@ -39,6 +39,23 @@ export default function App() {
       if (window.location.pathname === "/media-kit" || window.location.pathname === "/media-kit/") {
         return "media-kit";
       }
+      const urlMod = new URLSearchParams(window.location.search).get("module");
+      const validMods = new Set([
+        "checklist",
+        "article",
+        "fathom",
+        "audit",
+        "transcripts",
+        "channel",
+        "comparison",
+        "media-kit",
+        "route66",
+        "admin",
+      ]);
+      if (urlMod && validMods.has(urlMod)) {
+        localStorage.setItem("ed_active_module", urlMod);
+        return urlMod;
+      }
     }
     return localStorage.getItem("ed_active_module") || "checklist";
   });

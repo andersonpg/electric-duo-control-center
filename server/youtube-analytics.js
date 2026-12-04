@@ -75,6 +75,52 @@ function saveTokens(tokens) {
   setSetting("google_oauth_tokens", JSON.stringify(tokens));
 }
 
+function isInvalidGrantError(err) {
+  if (!err) return false;
+  const msg = String(err.message || "");
+  const apiErr = String(err?.response?.data?.error || "");
+  const apiDesc = String(err?.response?.data?.error_description || "");
+  return (
+    /invalid_grant/i.test(msg) ||
+    /invalid_grant/i.test(apiErr) ||
+    /token has been expired or revoked/i.test(msg) ||
+    /token has been expired or revoked/i.test(apiDesc)
+  );
+}
+
+function markOAuthInvalidGrant(err) {
+  const detail =
+    err?.response?.data?.error_description ||
+    err?.message ||
+    "invalid_grant";
+  setSetting(
+    "google_oauth_error",
+    JSON.stringify({
+      code: "invalid_grant",
+      detail: String(detail).slice(0, 240),
+      at: new Date().toISOString(),
+    })
+  );
+}
+
+function clearOAuthError() {
+  try {
+    db.prepare("DELETE FROM app_settings WHERE key = 'google_oauth_error'").run();
+  } catch (e) {
+    console.warn("Could not clear google_oauth_error:", e.message);
+  }
+}
+
+function getOAuthError() {
+  const raw = getSetting("google_oauth_error");
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch (_) {
+    return { code: "invalid_grant", detail: raw };
+  }
+}
+
 function getAuthenticatedClient() {
   const oauth2Client = createOAuth2Client();
   if (!oauth2Client) return null;
@@ -84,11 +130,14 @@ function getAuthenticatedClient() {
 
   oauth2Client.setCredentials(tokens);
 
-  // Auto-save refreshed tokens
+  // Auto-save refreshed tokens and clear any prior invalid_grant flag
   oauth2Client.on("tokens", (newTokens) => {
     const current = getSavedTokens() || {};
     const merged = { ...current, ...newTokens };
     saveTokens(merged);
+    if (newTokens && (newTokens.access_token || newTokens.refresh_token)) {
+      clearOAuthError();
+    }
   });
 
   return oauth2Client;
@@ -120,8 +169,15 @@ async function handleAuthCallback(code) {
   if (!oauth2Client) throw new Error("Google OAuth credentials missing.");
 
   const { tokens } = await oauth2Client.getToken(code);
-  saveTokens(tokens);
-  oauth2Client.setCredentials(tokens);
+  const existing = getSavedTokens() || {};
+  const mergedTokens = {
+    ...existing,
+    ...tokens,
+    refresh_token: tokens.refresh_token || existing.refresh_token,
+  };
+  saveTokens(mergedTokens);
+  clearOAuthError();
+  oauth2Client.setCredentials(mergedTokens);
 
   // Fetch channel name to verify connection
   try {
@@ -136,12 +192,12 @@ async function handleAuthCallback(code) {
     console.warn("Could not fetch connected channel info:", e.message);
   }
 
-  return tokens;
+  return mergedTokens;
 }
 
 function disconnectOAuth() {
   try {
-    db.prepare("DELETE FROM app_settings WHERE key IN ('google_oauth_tokens', 'connected_channel_title', 'connected_channel_id')").run();
+    db.prepare("DELETE FROM app_settings WHERE key IN ('google_oauth_tokens', 'connected_channel_title', 'connected_channel_id', 'google_oauth_error')").run();
   } catch (e) {
     console.warn("Could not delete OAuth settings on disconnect:", e.message);
   }
@@ -157,9 +213,38 @@ function getGrantedScopes() {
 
 async function getOAuthStatus() {
   const { clientId, clientSecret, redirectUri } = getOAuthCredentials();
-  const connected = isOAuthConnected();
-  const channelTitle = getSetting("connected_channel_title") || (connected ? "The Electric Duo" : null);
+  const hasTokens = isOAuthConnected();
+  const channelTitle = getSetting("connected_channel_title") || (hasTokens ? "The Electric Duo" : null);
   const channelId = getSetting("connected_channel_id") || getSetting("youtube_channel_id");
+
+  let tokenExpired = false;
+  let oauthError = null;
+
+  if (hasTokens) {
+    const authClient = getAuthenticatedClient();
+    if (authClient) {
+      try {
+        await authClient.getAccessToken();
+        clearOAuthError();
+      } catch (err) {
+        if (isInvalidGrantError(err)) {
+          markOAuthInvalidGrant(err);
+          tokenExpired = true;
+          oauthError =
+            "Your Google OAuth refresh token expired or was revoked (invalid_grant). Click 'Reconnect with Google' to restore YouTube Analytics & Reach data.";
+        } else {
+          const priorErr = getOAuthError();
+          if (priorErr) {
+            tokenExpired = true;
+            oauthError =
+              "Your Google OAuth refresh token expired or was revoked (invalid_grant). Click 'Reconnect with Google' to restore YouTube Analytics & Reach data.";
+          }
+        }
+      }
+    }
+  }
+
+  const connected = hasTokens && !tokenExpired;
 
   const grantedScopes = getGrantedScopes();
   let hasCaptionScope = null;
@@ -178,6 +263,9 @@ async function getOAuthStatus() {
   return {
     isConfigured: !!(clientId && clientSecret),
     isConnected: connected,
+    hasStoredTokens: hasTokens,
+    tokenExpired,
+    oauthError,
     clientIdConfigured: !!clientId,
     redirectUri,
     channelTitle,
@@ -201,15 +289,29 @@ async function fetchLiveVideoAnalytics(youtubeId) {
   const todayStr = now.toISOString().split("T")[0];
   const yesterdayStr = new Date(now.getTime() - 86400000).toISOString().split("T")[0];
 
+  let oauthError = null;
+
   async function querySafe(params, label) {
     try {
       const res = await ytAnalytics.reports.query({ ...params, endDate: todayStr });
+      clearOAuthError();
       return res.data || null;
     } catch (err) {
+      if (isInvalidGrantError(err)) {
+        markOAuthInvalidGrant(err);
+        oauthError = "invalid_grant";
+        console.warn(`YouTube Analytics OAuth expired (invalid_grant) on ${label}`);
+        return null;
+      }
       try {
         const res2 = await ytAnalytics.reports.query({ ...params, endDate: yesterdayStr });
+        clearOAuthError();
         return res2.data || null;
       } catch (err2) {
+        if (isInvalidGrantError(err2)) {
+          markOAuthInvalidGrant(err2);
+          oauthError = "invalid_grant";
+        }
         console.warn(`YouTube Analytics query failed for ${label}:`, err2.message);
         return null;
       }
@@ -358,6 +460,7 @@ async function fetchLiveVideoAnalytics(youtubeId) {
     coreData,
     retentionCurve,
     trafficShare,
+    oauthError,
     isLive: !!(coreData && (coreData.views > 0 || coreData.watchMinutes > 0)),
   };
 }
@@ -371,6 +474,10 @@ module.exports = {
   getOAuthStatus,
   getGrantedScopes,
   isOAuthConnected,
+  isInvalidGrantError,
+  markOAuthInvalidGrant,
+  clearOAuthError,
+  getOAuthError,
   getAuthenticatedClient,
   fetchLiveVideoAnalytics,
 };

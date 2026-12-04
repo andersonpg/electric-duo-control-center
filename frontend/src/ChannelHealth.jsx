@@ -89,11 +89,24 @@ export default function ChannelHealth({ currentUser, onSelectVideoForAudit }) {
 
   // Toast
   const [toast, setToast] = useState(null);
+  const [toastType, setToastType] = useState("success");
 
   const showToast = (msg, type = "success") => {
     setToast(msg);
-    setTimeout(() => setToast(null), 4000);
+    setToastType(type);
+    setTimeout(() => setToast(null), 5000);
   };
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("oauth_success")) {
+      showToast("Reconnected to Google OAuth! Refreshing live YouTube Analytics…", "success");
+      window.history.replaceState({}, document.title, window.location.pathname);
+    } else if (params.get("oauth_error")) {
+      showToast("Google OAuth error: " + params.get("oauth_error"), "error");
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+  }, []);
 
   useEffect(() => {
     loadData();
@@ -472,10 +485,20 @@ export default function ChannelHealth({ currentUser, onSelectVideoForAudit }) {
               <span className="text-xs text-slate-400">
                 Long-form content (excludes &lt; 4 min Shorts) · {periodDays}-day window
               </span>
-              {report?.isLiveStudioData && (
+              {report?.isLiveStudioData ? (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-950/80 border border-emerald-500/30 text-[10px] font-bold text-emerald-300">
                   <CheckCircle2 className="w-3 h-3 text-emerald-400" />
                   Live YouTube Studio Data (OAuth)
+                </span>
+              ) : report?.oauthError ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-950/80 border border-rose-500/40 text-[10px] font-bold text-rose-300">
+                  <AlertTriangle className="w-3 h-3 text-rose-400" />
+                  Google OAuth Expired (invalid_grant)
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-950/80 border border-amber-500/30 text-[10px] font-bold text-amber-300">
+                  <AlertTriangle className="w-3 h-3 text-amber-400" />
+                  YouTube Analytics Disconnected
                 </span>
               )}
             </div>
@@ -541,6 +564,62 @@ export default function ChannelHealth({ currentUser, onSelectVideoForAudit }) {
           </button>
         </div>
       </div>
+
+      {/* 1b. OAuth Expired / Disconnected Callout Banner */}
+      {report && !report.isLiveStudioData && (
+        <div
+          className={`rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 border ${
+            report.oauthError
+              ? "bg-rose-950/40 border-rose-500/40"
+              : "bg-amber-950/30 border-amber-500/30"
+          }`}
+        >
+          <div className="flex items-start gap-3.5">
+            <div
+              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 border ${
+                report.oauthError
+                  ? "bg-rose-500/20 border-rose-500/40 text-rose-300"
+                  : "bg-amber-500/20 border-amber-500/40 text-amber-300"
+              }`}
+            >
+              <AlertTriangle className="w-4 h-4" />
+            </div>
+            <div>
+              <div className={`text-sm font-bold ${report.oauthError ? "text-rose-200" : "text-amber-200"}`}>
+                {report.oauthError
+                  ? "Google OAuth Session Expired (invalid_grant) — Live Analytics Paused"
+                  : "YouTube Analytics OAuth Is Not Connected"}
+              </div>
+              <p className={`text-xs mt-1 leading-relaxed max-w-3xl ${report.oauthError ? "text-rose-200/85" : "text-amber-200/85"}`}>
+                {report.oauthError
+                  ? "Your saved Google OAuth refresh token expired or was revoked, which is why Channel Health shows empty Studio metrics and Sync Reach returns invalid_grant. Click Reconnect Google OAuth below to sign in again and immediately restore live Views, Watch Time, Retention, and Reach data."
+                  : "Connect your YouTube channel via Google OAuth to populate live Views, Watch Time, Avg % Viewed, Viewer Satisfaction Score, and Reach CTR."}
+              </p>
+              {report.oauthError && (
+                <p className="text-[11px] text-slate-400 mt-1.5 leading-relaxed">
+                  Tip: If your Google Cloud OAuth Consent Screen publishing status is set to <b>Testing</b>, Google automatically expires refresh tokens every 7 days. Switching it to <b>In production</b> in Google Cloud Console prevents weekly <code className="px-1 py-0.5 rounded bg-slate-900 font-mono text-[10px] text-slate-300">invalid_grant</code> expirations.
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {currentUser?.is_admin ? (
+              <a
+                href="/api/auth/google?returnTo=channel"
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-rose-500 to-red-600 hover:from-rose-400 hover:to-red-500 text-white text-xs font-bold shadow-lg shadow-rose-500/20 transition-all"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Reconnect Google OAuth</span>
+              </a>
+            ) : (
+              <span className="text-xs text-rose-300 font-semibold">
+                Ask an admin to reconnect Google OAuth in Admin Settings.
+              </span>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* 2. Flags for Review Bar */}
       {flags && (flags.underperformingCount > 0 || flags.pendingAiCount > 0 || flags.needsReviewCount > 0 || flags.uncategorisedCount > 0 || flags.unknownDurationCount > 0 || flags.decliningCategories.length > 0 || flags.crossesViewModelUpdate) && (
@@ -1450,8 +1529,14 @@ export default function ChannelHealth({ currentUser, onSelectVideoForAudit }) {
       {/* Floating Toast */}
       {toast && (
         <div className="fixed bottom-6 right-6 z-50 animate-fade-in">
-          <div className="px-5 py-3 rounded-2xl bg-emerald-950/90 border border-emerald-500/40 text-emerald-300 text-xs font-bold shadow-2xl flex items-center gap-2 backdrop-blur-xl">
-            <Check className="w-4 h-4" />
+          <div
+            className={`px-5 py-3 rounded-2xl text-xs font-bold shadow-2xl flex items-center gap-2 backdrop-blur-xl border ${
+              toastType === "error"
+                ? "bg-rose-950/95 border-rose-500/50 text-rose-200"
+                : "bg-emerald-950/90 border-emerald-500/40 text-emerald-300"
+            }`}
+          >
+            {toastType === "error" ? <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" /> : <Check className="w-4 h-4 shrink-0" />}
             <span>{toast}</span>
           </div>
         </div>

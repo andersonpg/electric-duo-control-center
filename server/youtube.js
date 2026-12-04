@@ -4,7 +4,7 @@ require("dotenv").config();
 const { google } = require("googleapis");
 const axios = require("axios");
 const db = require("./db").articleDb;
-const { getAuthenticatedClient, isOAuthConnected } = require("./youtube-analytics");
+const { getAuthenticatedClient, isOAuthConnected, getOAuthError } = require("./youtube-analytics");
 const { fetchRawCaptionsAsSrt, fixCaptionSrt, saveCaptionRecord } = require("./captions");
 
 async function tryAutoDownloadCaptions(videoId) {
@@ -47,8 +47,8 @@ function getYoutubeChannelId() {
 }
 
 function getYoutubeClient(preferApiKey = false) {
-  // If preferApiKey is false and OAuth2 is connected, try OAuth client first
-  if (!preferApiKey && isOAuthConnected()) {
+  // If preferApiKey is false and OAuth2 is connected without an active invalid_grant error, try OAuth client first
+  if (!preferApiKey && isOAuthConnected() && !getOAuthError()) {
     try {
       const oauthClient = getAuthenticatedClient();
       if (oauthClient) {

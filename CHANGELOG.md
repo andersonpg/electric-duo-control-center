@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.8.1] - 2026-12-03
+
+### Fixed
+- **Google OAuth `invalid_grant` Detection, Recovery & API Key Fallback**:
+  - **Active OAuth Health Check (`server/youtube-analytics.js`)**: `getOAuthStatus()` now validates stored tokens via `getAccessToken()` so expired or revoked refresh tokens (`invalid_grant`) immediately surface as `tokenExpired: true` instead of falsely displaying "Live Studio Connected". Merged refreshed/re-authorized tokens on callback so existing `refresh_token` values are never dropped.
+  - **Public Data API Fallback (`server/youtube.js`)**: `getYoutubeClient()` now falls back to `YOUTUBE_API_KEY` whenever an active `invalid_grant` OAuth error is recorded, keeping public catalog sync, playlist lookups, and competitor queries working while OAuth awaits re-authorization.
+  - **Channel Health & Reach Diagnostics (`server/channel-health.js`, `server/youtube-reach.js`, `frontend/src/ChannelHealth.jsx`, `frontend/src/AdminSettings.jsx`)**: Surfaced `oauthError` directly in Channel Health reports instead of silently returning empty metrics, prevented `captureSnapshot()` from saving null snapshots when OAuth is expired, and added prominent 1-click **"Reconnect Google OAuth"** banners on both Channel Health and Admin Settings (including Google Cloud "Testing" vs "In production" 7-day token expiry guidance).
+  - **Module-Aware OAuth Return Routing (`server/app.js`, `frontend/src/App.jsx`)**: Added `?returnTo=` state preservation on `/api/auth/google` and `?module=` URL initialization in `App.jsx` so reconnecting from Channel Health returns straight back to Channel Health.
+
 ## [2.8.0] - 2026-12-03
 
 ### Changed & Added
