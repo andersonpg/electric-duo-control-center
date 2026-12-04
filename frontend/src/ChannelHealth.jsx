@@ -622,7 +622,7 @@ export default function ChannelHealth({ currentUser, onSelectVideoForAudit }) {
       )}
 
       {/* 2. Flags for Review Bar */}
-      {flags && (flags.underperformingCount > 0 || flags.pendingAiCount > 0 || flags.needsReviewCount > 0 || flags.uncategorisedCount > 0 || flags.unknownDurationCount > 0 || flags.decliningCategories.length > 0 || flags.crossesViewModelUpdate) && (
+      {flags && (flags.underperformingCount > 0 || flags.pendingAiCount > 0 || flags.needsReviewCount > 0 || flags.uncategorisedCount > 0 || flags.unknownDurationCount > 0 || flags.decliningCategories.length > 0 || flags.crossesViewModelUpdate || flags.adBoostedCount > 0) && (
         <div className="bg-amber-950/30 border border-amber-500/30 rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 shrink-0">
@@ -631,6 +631,11 @@ export default function ChannelHealth({ currentUser, onSelectVideoForAudit }) {
             <div>
               <div className="text-xs font-bold text-amber-200">Diagnostics & Flags For Review</div>
               <div className="text-[11px] text-amber-300/80 mt-0.5 flex flex-wrap gap-x-4 gap-y-1">
+                {flags.adBoostedCount > 0 && (
+                  <span>
+                    📣 <b>{flags.adBoostedCount} sponsor/ad-boosted video{flags.adBoostedCount === 1 ? "" : "s"}</b> (&ge;15% YouTube Ads traffic) &mdash; organic views are isolated in the AI narrative.
+                  </span>
+                )}
                 {flags.crossesViewModelUpdate && (
                   <span>
                     📊 <b>Crosses Aug 24, 2026 YouTube view update:</b> public Total Views shifted to first-frame counting on 2026-08-24; compare Engaged Views, Watch Time, and Retention across this boundary.
@@ -863,7 +868,12 @@ export default function ChannelHealth({ currentUser, onSelectVideoForAudit }) {
                     </td>
 
                     <td className="py-3.5 font-bold text-slate-100">
-                      {cat.totalViews.toLocaleString()}
+                      <div>{cat.totalViews.toLocaleString()}</div>
+                      {cat.adSharePct >= 10 && (
+                        <div className="text-[10px] font-semibold text-amber-300 mt-0.5">
+                          {cat.adSharePct}% Ads this period
+                        </div>
+                      )}
                     </td>
 
                     <td className="py-3.5">
@@ -938,9 +948,20 @@ export default function ChannelHealth({ currentUser, onSelectVideoForAudit }) {
                     <span className="text-xs font-black text-slate-500 w-4 text-center group-hover:text-cyan-400">#{i + 1}</span>
                     <img src={v.thumbnailUrl} alt="" className="w-12 h-7 rounded object-cover shrink-0" />
                     <div className="min-w-0 flex-1">
-                      <div className="text-xs font-bold text-white line-clamp-1 group-hover:text-cyan-300">{v.title}</div>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <div className="text-xs font-bold text-white line-clamp-1 group-hover:text-cyan-300">{v.title}</div>
+                        {v.isAdBoosted && (
+                          <span
+                            className="shrink-0 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-[9px] font-bold text-amber-300 uppercase tracking-wider"
+                            title={`${v.adViews?.toLocaleString()} views (${v.adSharePct}%) came from YouTube Ads`}
+                          >
+                            {v.adSharePct}% Ads
+                          </span>
+                        )}
+                      </div>
                       <div className="text-[10px] text-slate-400 mt-0.5">
-                        <b>{v.views.toLocaleString()}</b> views · {v.retentionRate}% retention
+                        <b>{v.views.toLocaleString()}</b> views
+                        {v.adViews > 0 && v.organicViews != null ? ` (${v.organicViews.toLocaleString()} organic)` : ""} · {v.retentionRate}% retention
                       </div>
                     </div>
                     <ChevronRight className="w-4 h-4 text-slate-600 group-hover:text-cyan-400 group-hover:translate-x-0.5 transition-all" />
@@ -972,7 +993,17 @@ export default function ChannelHealth({ currentUser, onSelectVideoForAudit }) {
                     <span className="text-xs font-black text-slate-500 w-4 text-center group-hover:text-cyan-400">#{i + 1}</span>
                     <img src={v.thumbnailUrl} alt="" className="w-12 h-7 rounded object-cover shrink-0" />
                     <div className="min-w-0 flex-1">
-                      <div className="text-xs font-bold text-white line-clamp-1 group-hover:text-cyan-300">{v.title}</div>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <div className="text-xs font-bold text-white line-clamp-1 group-hover:text-cyan-300">{v.title}</div>
+                        {v.isAdBoosted && (
+                          <span
+                            className="shrink-0 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-[9px] font-bold text-amber-300 uppercase tracking-wider"
+                            title={`${v.adViews?.toLocaleString()} views (${v.adSharePct}%) came from YouTube Ads`}
+                          >
+                            {v.adSharePct}% Ads
+                          </span>
+                        )}
+                      </div>
                       <div className="text-[10px] text-slate-400 mt-0.5">
                         <b>{v.watchHours.toLocaleString()}h</b> watch time · {v.views.toLocaleString()} views
                       </div>

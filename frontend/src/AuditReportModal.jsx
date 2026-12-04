@@ -573,6 +573,8 @@ export default function AuditReportModal({ isOpen, onClose, youtubeId, videoTitl
                     sub={
                       metrics.viewsSource === "catalog_snapshot"
                         ? "From catalog sync"
+                        : metrics.adTraffic?.adViews > 0
+                        ? `Organic: ${(metrics.adTraffic.organicViews ?? 0).toLocaleString()} · Ads: ${metrics.adTraffic.adSharePct}%`
                         : metrics.engagedViews != null
                         ? `Engaged: ${metrics.engagedViews.toLocaleString()}${metrics.engagedViewRatio != null ? ` (${metrics.engagedViewRatio}%)` : ""}`
                         : undefined
@@ -764,6 +766,9 @@ export default function AuditReportModal({ isOpen, onClose, youtubeId, videoTitl
                         <ProgressBar label="Browse Features" pct={metrics.trafficShare.browse} color="bg-cyan-500" />
                         <ProgressBar label="Suggested Videos" pct={metrics.trafficShare.suggested} color="bg-blue-500" />
                         <ProgressBar label="YouTube Search" pct={metrics.trafficShare.search} color="bg-emerald-500" />
+                        {metrics.trafficShare.advertising > 0 && (
+                          <ProgressBar label="YouTube Ads (Paid / Sponsor Boost)" pct={metrics.trafficShare.advertising} color="bg-amber-500" />
+                        )}
                         <ProgressBar label="External & Other" pct={metrics.trafficShare.other} color="bg-slate-600" />
                       </div>
                     ) : (

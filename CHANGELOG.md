@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.8.2] - 2026-12-03
+
+### Added & Changed
+- **Sponsor-Boosted / YouTube Ads (`ADVERTISING`) Paid vs. Organic Isolation**:
+  - **Traffic Source Isolation (`server/youtube-analytics.js`, `server/channel-health.js`)**: Separated `insightTrafficSourceType == "ADVERTISING"` from `"Other"` in both Video Audit and Channel Health traffic breakdowns, and added a per-video `ADVERTISING` Analytics query in Channel Health to measure exact paid ad views vs. organic views per video and per category.
+  - **Channel Health UI & Diagnostics (`frontend/src/ChannelHealth.jsx`)**: Added `XX% Ads` badges and organic view counts to Top 5 by Views, Top 5 by Watch Hours, and Category Breakdown rows, plus a scorecard organic/ad breakdown and a diagnostic flag when any video receives `>= 15%` YouTube Ads traffic.
+  - **Video Audit UI (`server/audit.js`, `frontend/src/AuditReportModal.jsx`)**: Surfaced a dedicated **YouTube Ads (Paid / Sponsor Boost)** bar in the Traffic Source Breakdown and an Organic vs. Ads subline on the Total Views card.
+  - **AI Narrative Safeguards (`server/channel-health.js`, `server/audit.js`)**: Updated the Channel Health and Video Audit Gemini prompts with explicit organic vs. YouTube Ads figures and a strict rule never to recommend doubling down on a category or video based on paid `ADVERTISING` views.
+
 ## [2.8.1] - 2026-12-03
 
 ### Fixed

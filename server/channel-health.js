@@ -1241,11 +1241,18 @@ function summariseTraffic(rows) {
   const total = rows.reduce((s, r) => s + (useEngaged ? (r[2] || 0) : (r[1] || 0)), 0);
   if (total <= 0) return null;
 
-  let browse = 0, suggested = 0, search = 0, other = 0;
+  let browse = 0, suggested = 0, search = 0, advertising = 0, other = 0;
+  let adViews = 0, adEngagedViews = 0;
   rows.forEach((r) => {
     const type = String(r[0]);
-    const v = useEngaged ? (r[2] || 0) : (r[1] || 0);
-    if (type.includes("BROWSE") || type.includes("HOME") || type.includes("SUBSCRIBER")) browse += v;
+    const vRaw = r[1] || 0;
+    const vEng = r.length > 2 ? (r[2] || 0) : 0;
+    const v = useEngaged ? vEng : vRaw;
+    if (type === "ADVERTISING") {
+      advertising += v;
+      adViews += vRaw;
+      adEngagedViews += vEng;
+    } else if (type.includes("BROWSE") || type.includes("HOME") || type.includes("SUBSCRIBER")) browse += v;
     else if (type.includes("SUGGESTED") || type.includes("RELATED")) suggested += v;
     else if (type.includes("SEARCH")) search += v;
     else other += v;
@@ -1256,7 +1263,10 @@ function summariseTraffic(rows) {
     browse: pct(browse),
     suggested: pct(suggested),
     search: pct(search),
+    advertising: pct(advertising),
     other: pct(other),
+    adViews,
+    adEngagedViews: useEngaged ? adEngagedViews : null,
     basis: useEngaged ? "engaged_views" : "views",
   };
 }
@@ -1279,6 +1289,7 @@ async function getChannelHealthReport(periodDays = 28) {
   const priorStartDateStr = new Date(now.getTime() - 2 * periodDays * 86400000).toISOString().split("T")[0];
 
   let topVideosLive = null;
+  let adVideosLive = null;
   let trafficLive = null;
   let priorTrafficLive = null;
   let totalSubscribers = null;
@@ -1317,8 +1328,25 @@ async function getChannelHealthReport(periodDays = 28) {
       }, lbl);
     };
 
+    const queryAdByVideo = async (sDate, eDate) => {
+      const resEng = await queryAnalytics(ytAnalytics, {
+        ids: "channel==MINE", startDate: sDate, endDate: eDate,
+        dimensions: "video", metrics: "views,engagedViews",
+        filters: "insightTrafficSourceType==ADVERTISING",
+        sort: "-views", maxResults: 200,
+      }, "ad traffic by video (with engagedViews)");
+      if (resEng?.rows) return resEng;
+      return queryAnalytics(ytAnalytics, {
+        ids: "channel==MINE", startDate: sDate, endDate: eDate,
+        dimensions: "video", metrics: "views",
+        filters: "insightTrafficSourceType==ADVERTISING",
+        sort: "-views", maxResults: 200,
+      }, "ad traffic by video");
+    };
+
     const [
       top,
+      adVideos,
       traffic,
       priorTraffic,
       longFormCurr,
@@ -1331,6 +1359,7 @@ async function getChannelHealthReport(periodDays = 28) {
         dimensions: "video", metrics: "views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage",
         sort: "-views", maxResults: 50,
       }, "top videos"),
+      queryAdByVideo(startDateStr, endDateStr),
       queryTrafficWithEngaged(startDateStr, endDateStr, "traffic sources"),
       // The prior-period traffic split used to be a hardcoded object, which made
       // every shift arrow meaningless. It is now measured.
@@ -1342,6 +1371,7 @@ async function getChannelHealthReport(periodDays = 28) {
     ]);
 
     if (top?.rows) topVideosLive = top.rows;
+    if (adVideos?.rows) adVideosLive = adVideos.rows;
     if (traffic?.rows) trafficLive = traffic.rows;
     if (priorTraffic?.rows) priorTrafficLive = priorTraffic.rows;
     longFormCurrRow = longFormCurr;
@@ -1476,14 +1506,27 @@ async function getChannelHealthReport(periodDays = 28) {
     avgCtrMetric = metric(null, null, "Channel Avg CTR", "YouTube Reach reporting job not registered. Click to set up.");
   }
 
-  const engagedSubNote =
-    currEngagedViews != null && currViews != null && currViews > 0
-      ? `Engaged: ${currEngagedViews.toLocaleString()} (${Math.round((currEngagedViews / currViews) * 100)}%)`
-      : null;
+  const periodAdViewsTotal = trafficShare?.adViews || 0;
+  const periodOrganicViewsTotal = currViews != null ? Math.max(0, currViews - periodAdViewsTotal) : null;
+  const periodAdSharePct =
+    currViews != null && currViews > 0 && periodAdViewsTotal > 0
+      ? Number(((periodAdViewsTotal / currViews) * 100).toFixed(1))
+      : 0;
+
+  const viewNoteParts = [];
+  if (currEngagedViews != null && currViews != null && currViews > 0) {
+    viewNoteParts.push(`Engaged: ${currEngagedViews.toLocaleString()} (${Math.round((currEngagedViews / currViews) * 100)}%)`);
+  }
+  if (periodAdViewsTotal > 0 && periodOrganicViewsTotal != null) {
+    viewNoteParts.push(`Organic: ${periodOrganicViewsTotal.toLocaleString()} · Ads: ${periodAdSharePct}%`);
+  }
+  const engagedSubNote = viewNoteParts.length > 0 ? viewNoteParts.join(" · ") : null;
 
   const scorecard = {
     totalSubscribers: metric(totalSubscribers, null, "Total Subscribers"),
     views: metric(currViews, priorViews, "Total Views", null, engagedSubNote),
+    organicViews: metric(periodOrganicViewsTotal, null, "Organic Views"),
+    adViews: metric(periodAdViewsTotal > 0 ? periodAdViewsTotal : null, null, "YouTube Ads Views"),
     engagedViews: metric(currEngagedViews, priorEngagedViews, "Engaged Views"),
     impressions: impressionsMetric,
     avgCtr: avgCtrMetric,
@@ -1513,8 +1556,26 @@ async function getChannelHealthReport(periodDays = 28) {
     });
   }
 
+  const adByVideo = new Map();
+  if (adVideosLive) {
+    adVideosLive.forEach((row) => {
+      adByVideo.set(row[0], {
+        adViews: row[1] || 0,
+        adEngagedViews: row.length > 2 ? (row[2] || 0) : null,
+      });
+    });
+  }
+
   const formatVideo = (v) => {
     const live = liveByVideo.get(v.youtube_id);
+    const ad = adByVideo.get(v.youtube_id);
+    const totalPeriodViews = live ? live.views : v.view_count ?? null;
+    const adViews = live && ad ? ad.adViews : 0;
+    const organicViews = live ? Math.max(0, live.views - adViews) : null;
+    const adSharePct =
+      live && live.views > 0 && adViews > 0
+        ? Number(((adViews / live.views) * 100).toFixed(1))
+        : 0;
     return {
       youtubeId: v.youtube_id,
       title: v.title,
@@ -1523,7 +1584,11 @@ async function getChannelHealthReport(periodDays = 28) {
       classificationConfidence: v.classification_confidence ?? null,
       publishedAt: v.published_at || "",
       thumbnailUrl: v.thumbnail_url || `https://img.youtube.com/vi/${v.youtube_id}/maxresdefault.jpg`,
-      views: live ? live.views : v.view_count ?? null,
+      views: totalPeriodViews,
+      organicViews,
+      adViews,
+      adSharePct,
+      isAdBoosted: adSharePct >= 15,
       viewsSource: live ? "analytics_period" : v.view_count != null ? "catalog_lifetime" : "unavailable",
       // Real measured retention, no constant substitute.
       retentionRate: live ? live.retentionRate : null,
@@ -1546,9 +1611,14 @@ async function getChannelHealthReport(periodDays = 28) {
       ? Number((measuredRetentions.reduce((a, b) => a + b, 0) / measuredRetentions.length).toFixed(1))
       : null;
 
-    const periodViews = withLive
-      .filter((v) => liveByVideo.has(v.youtubeId))
-      .reduce((s, v) => s + (v.views || 0), 0);
+    const periodVideos = withLive.filter((v) => liveByVideo.has(v.youtubeId));
+    const periodViews = periodVideos.reduce((s, v) => s + (v.views || 0), 0);
+    const periodAdViews = periodVideos.reduce((s, v) => s + (v.adViews || 0), 0);
+    const periodOrganicViews = Math.max(0, periodViews - periodAdViews);
+    const adSharePct =
+      periodViews > 0 && periodAdViews > 0
+        ? Number(((periodAdViews / periodViews) * 100).toFixed(1))
+        : 0;
 
     // Trajectory now compares this period's uploads against the prior period's,
     // instead of testing lifetime views against a fixed threshold.
@@ -1573,6 +1643,9 @@ async function getChannelHealthReport(periodDays = 28) {
       videoCount: catVideos.length,
       totalViews: catVideos.reduce((s, v) => s + (v.view_count || 0), 0),
       periodViews: isLive ? periodViews : null,
+      periodOrganicViews: isLive ? periodOrganicViews : null,
+      periodAdViews: isLive ? periodAdViews : null,
+      adSharePct: isLive ? adSharePct : 0,
       uploadsThisPeriod: currUploads,
       uploadsPriorPeriod: priorUploads,
       // Benchmarks are user-entered from Studio; null means not yet entered.
@@ -1608,6 +1681,10 @@ async function getChannelHealthReport(periodDays = 28) {
     priorStartDateStr < YT_FIRST_FRAME_VIEW_UPDATE_DATE &&
     endDateStr >= YT_FIRST_FRAME_VIEW_UPDATE_DATE;
 
+  const adBoostedVideos = [...ranked]
+    .filter((v) => v.isAdBoosted)
+    .sort((a, b) => b.adViews - a.adViews);
+
   const flags = {
     pendingAiCount: allVideos.filter((v) => v.category_source === "ai_inferred").length,
     needsReviewCount,
@@ -1617,6 +1694,8 @@ async function getChannelHealthReport(periodDays = 28) {
     underperformingCount: bottomUnderperformers.length,
     underperformingVideos: bottomUnderperformers,
     decliningCategories: categoryStats.filter((c) => c.trajectory === "down"),
+    adBoostedCount: adBoostedVideos.length,
+    adBoostedVideos,
     crossesViewModelUpdate,
   };
 
@@ -1691,11 +1770,14 @@ function buildHealthDataBlock(report) {
   parts.push(`DATA SOURCE: ${report.isLiveStudioData ? "YouTube Analytics API (measured)" : "YouTube Analytics is NOT connected — almost no performance data is available"}`);
   parts.push("");
   parts.push("SCORECARD:");
-  ["totalSubscribers", "views", "engagedViews", "impressions", "avgCtr", "watchTimeHours", "suggestedShare", "avgRetention", "netSubs"].forEach((k) => {
-    if (k === "engagedViews" && (!s.engagedViews || !s.engagedViews.available)) return;
+  ["totalSubscribers", "views", "organicViews", "adViews", "engagedViews", "impressions", "avgCtr", "watchTimeHours", "suggestedShare", "avgRetention", "netSubs"].forEach((k) => {
+    if ((k === "engagedViews" || k === "organicViews" || k === "adViews") && (!s[k] || !s[k].available)) return;
     parts.push(line(s[k]));
   });
   parts.push("NOTE ON YOUTUBE VIEW MODEL (effective 2026-08-24): Total Views count from the first frame of playback (including muted Home/Browse hover auto-plays), while Engaged Views, CTR, Watch Time, and Avg % Viewed reflect intentional viewing.");
+  if (s.adViews?.available && s.adViews.value > 0) {
+    parts.push(`PAID / SPONSOR-BOOSTED TRAFFIC RULE: ${s.adViews.value.toLocaleString()} views in this period came from YouTube Ads (insightTrafficSourceType=ADVERTISING, e.g., sponsor-boosted ad campaigns). Never recommend doubling down on a category or video based on YouTube Ads views; base category and content recommendations strictly on Organic Views, Retention, and Watch Time.`);
+  }
   if (report.flags?.crossesViewModelUpdate) {
     parts.push("BOUNDARY WARNING: This reporting or prior comparison window crosses 2026-08-24, when YouTube switched public views to first-frame counting without adjusting earlier dates. Judge period-over-period demand using Engaged Views, Watch Time, and Retention rather than raw Total Views.");
   }
@@ -1710,6 +1792,10 @@ function buildHealthDataBlock(report) {
     parts.push(`- Browse: ${a.current.browse}% (${a.browseShift >= 0 ? "+" : ""}${a.browseShift})`);
     parts.push(`- Suggested: ${a.current.suggested}% (${a.suggestedShift >= 0 ? "+" : ""}${a.suggestedShift})`);
     parts.push(`- Search: ${a.current.search}% (${a.searchShift >= 0 ? "+" : ""}${a.searchShift})`);
+    if (a.current.advertising > 0 || a.prior.advertising > 0) {
+      const adShift = Number(((a.current.advertising || 0) - (a.prior.advertising || 0)).toFixed(1));
+      parts.push(`- YouTube Ads (Paid/Sponsor Boost): ${a.current.advertising || 0}% (${adShift >= 0 ? "+" : ""}${adShift})`);
+    }
   }
 
   const catsWithData = report.categoryStats.filter((c) => c.videoCount > 0);
@@ -1718,6 +1804,13 @@ function buildHealthDataBlock(report) {
     parts.push("CATEGORY BREAKDOWN:");
     catsWithData.forEach((c) => {
       const bits = [`${c.videoCount} videos in catalog`, `${c.uploadsThisPeriod} published this period (prior: ${c.uploadsPriorPeriod})`];
+      if (c.periodViews != null && c.periodViews > 0) {
+        if (c.periodAdViews > 0) {
+          bits.push(`${(c.periodOrganicViews ?? 0).toLocaleString()} organic period views + ${c.periodAdViews.toLocaleString()} YouTube Ads views (${c.adSharePct}% paid)`);
+        } else {
+          bits.push(`${c.periodViews.toLocaleString()} organic period views`);
+        }
+      }
       if (c.avgRetention != null) bits.push(`measured avg retention ${c.avgRetention}% across ${c.retentionSampleSize} videos`);
       parts.push(`- ${c.name}: ${bits.join(", ")}`);
     });
@@ -1730,7 +1823,10 @@ function buildHealthDataBlock(report) {
       ? "TOP VIDEOS BY LIFETIME CATALOG VIEWS (not period views — YouTube Analytics is not connected, so these are all-time totals from the last catalog sync and say nothing about this period):"
       : "TOP VIDEOS THIS PERIOD:");
     report.topByViews.forEach((v, i) => {
-      const bits = [`${(v.views || 0).toLocaleString()} views`];
+      const bits = [`${(v.views || 0).toLocaleString()} total views`];
+      if (!lifetime && v.adViews > 0) {
+        bits.push(`organic: ${(v.organicViews ?? 0).toLocaleString()}, YouTube Ads: ${v.adViews.toLocaleString()} (${v.adSharePct}%)${v.isAdBoosted ? " [AD-BOOSTED]" : ""}`);
+      }
       if (v.retentionRate != null) bits.push(`${v.retentionRate}% retention`);
       if (v.watchHours != null) bits.push(`${v.watchHours} watch hours`);
       parts.push(`  ${i + 1}. "${v.title}" [${v.category || "Unclassified"}] — ${bits.join(", ")}`);

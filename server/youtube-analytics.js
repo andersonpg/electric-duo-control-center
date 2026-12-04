@@ -430,15 +430,27 @@ async function fetchLiveVideoAnalytics(youtubeId) {
     const useEngaged = totalEngaged > 0;
 
     let totalWeight = 0;
-    const counts = { browse: 0, suggested: 0, search: 0, other: 0 };
+    let rawAdViews = 0;
+    let rawAdEngagedViews = 0;
+    let rawTotalViews = 0;
+    const counts = { browse: 0, suggested: 0, search: 0, advertising: 0, other: 0 };
 
     trafficRes.rows.forEach((row) => {
       const source = row[0];
-      const count = useEngaged ? (row[2] || 0) : (row[1] || 0);
+      const vCount = row[1] || 0;
+      const engCount = trafficHasEngaged ? (row[2] || 0) : 0;
+      rawTotalViews += vCount;
+      if (source === "ADVERTISING") {
+        rawAdViews += vCount;
+        rawAdEngagedViews += engCount;
+      }
+
+      const count = useEngaged ? engCount : vCount;
       totalWeight += count;
       if (source === "BROWSE" || source === "SUBSCRIBER") counts.browse += count;
       else if (source === "RELATED_VIDEO" || source === "SUGGESTED") counts.suggested += count;
       else if (source === "YT_SEARCH") counts.search += count;
+      else if (source === "ADVERTISING") counts.advertising += count;
       else counts.other += count;
     });
 
@@ -446,12 +458,22 @@ async function fetchLiveVideoAnalytics(youtubeId) {
       const browsePct = Math.round((counts.browse / totalWeight) * 100);
       const suggestedPct = Math.round((counts.suggested / totalWeight) * 100);
       const searchPct = Math.round((counts.search / totalWeight) * 100);
+      const advertisingPct = Math.round((counts.advertising / totalWeight) * 100);
       trafficShare = {
         browse: browsePct,
         suggested: suggestedPct,
         search: searchPct,
-        other: Math.max(0, 100 - (browsePct + suggestedPct + searchPct)),
+        advertising: advertisingPct,
+        other: Math.max(0, 100 - (browsePct + suggestedPct + searchPct + advertisingPct)),
         basis: useEngaged ? "engaged_views" : "views",
+      };
+    }
+
+    if (rawAdViews > 0 || rawAdEngagedViews > 0) {
+      var adTraffic = {
+        adViews: rawAdViews,
+        adEngagedViews: trafficHasEngaged ? rawAdEngagedViews : null,
+        adSharePct: rawTotalViews > 0 ? Number(((rawAdViews / rawTotalViews) * 100).toFixed(1)) : 0,
       };
     }
   }
@@ -460,6 +482,7 @@ async function fetchLiveVideoAnalytics(youtubeId) {
     coreData,
     retentionCurve,
     trafficShare,
+    adTraffic: typeof adTraffic !== "undefined" ? adTraffic : null,
     oauthError,
     isLive: !!(coreData && (coreData.views > 0 || coreData.watchMinutes > 0)),
   };

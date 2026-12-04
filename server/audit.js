@@ -263,6 +263,14 @@ async function getVideoMetrics(youtubeId, video) {
     : null;
   const hookDropPercent = computeHookDropAt30s(retentionCurve, durationSec);
   const trafficShare = (liveAnalytics && liveAnalytics.trafficShare) || null;
+  const rawAdTraffic = (liveAnalytics && liveAnalytics.adTraffic) || null;
+  const adTraffic = rawAdTraffic
+    ? {
+        ...rawAdTraffic,
+        organicViews: views != null ? Math.max(0, views - (rawAdTraffic.adViews || 0)) : null,
+        isAdBoosted: rawAdTraffic.adSharePct >= 15,
+      }
+    : null;
 
   // Mid-video retention cliff: the steepest drop anywhere after the first
   // minute, paired with the transcript actually spoken at that moment. A
@@ -386,6 +394,7 @@ async function getVideoMetrics(youtubeId, video) {
     satisfactionScore,
     coreAudienceIntensity,
     trafficShare,
+    adTraffic,
     category,
     categoryBenchmark: benchmark,
     unavailableMetrics: unavailable,
@@ -456,7 +465,11 @@ async function generateAIEvaluation(video, metrics) {
   }
   if (metrics.trafficShare) {
     const basisNote = metrics.trafficShare.basis === "engaged_views" ? " (weighted by Engaged Views)" : "";
-    metricLines.push(`- Traffic Sources${basisNote}: Browse ${metrics.trafficShare.browse}%, Suggested ${metrics.trafficShare.suggested}%, Search ${metrics.trafficShare.search}%, Other ${metrics.trafficShare.other}%`);
+    const adPart = metrics.trafficShare.advertising > 0 ? `, YouTube Ads (Paid/Sponsor Boost) ${metrics.trafficShare.advertising}%` : "";
+    metricLines.push(`- Traffic Sources${basisNote}: Browse ${metrics.trafficShare.browse}%, Suggested ${metrics.trafficShare.suggested}%, Search ${metrics.trafficShare.search}%${adPart}, Other ${metrics.trafficShare.other}%`);
+  }
+  if (metrics.adTraffic && metrics.adTraffic.adViews > 0) {
+    metricLines.push(`- Paid / Sponsor-Boosted Ad Views: ${metrics.adTraffic.adViews.toLocaleString()} (${metrics.adTraffic.adSharePct}% of total views; Organic Views: ${(metrics.adTraffic.organicViews ?? 0).toLocaleString()})`);
   }
   if (metrics.satisfactionScore?.available) {
     const viewsLabel = metrics.satisfactionScore.viewsBasis === "engaged_views" ? "engaged views" : "views";
@@ -492,6 +505,9 @@ async function generateAIEvaluation(video, metrics) {
   const dataSafeguards = [
     `- YOUTUBE VIEW COUNT MODEL (effective 2026-08-24): Public Views count from the very first frame of playback (including muted Home/Browse thumbnail hover auto-plays), so Public Views can legitimately exceed Impressions * CTR. Engaged Views, Impressions CTR, Average View Duration, and Retention % remain anchored to intentional viewer behavior. Never treat a gap between Public Views and Engaged Views (or Impressions * CTR) as an error or bot traffic.`,
   ];
+  if (metrics.adTraffic && metrics.adTraffic.adSharePct >= 15) {
+    dataSafeguards.push(`- PAID / SPONSOR-BOOSTED TRAFFIC DETECTED: ${metrics.adTraffic.adSharePct}% of this video's views (${metrics.adTraffic.adViews.toLocaleString()} views) came from YouTube Ads (ADVERTISING). Paid ad viewers typically have lower average retention and subscriber conversion than organic viewers, and total views do not reflect pure organic demand. Evaluate organic performance (${(metrics.adTraffic.organicViews ?? 0).toLocaleString()} organic views) separately from paid promotion.`);
+  }
   if (hasHookData) {
     dataSafeguards.push(`- Measured 30-second hook drop-off: -${metrics.hookDropPercent}%. Ground hook analysis in this number and transcript.`);
   } else {
