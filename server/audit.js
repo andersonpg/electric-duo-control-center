@@ -229,6 +229,8 @@ async function getVideoMetrics(youtubeId, video) {
   const isLive = !!(core && (core.views > 0 || core.watchMinutes > 0));
 
   // Views: live figure preferred, catalog figure as a real (if stale) fallback.
+  // Since 2026-08-24, public `views` count from the first frame of playback, while
+  // `engagedViews` tracks intentional clicks/watches past the initial seconds.
   let views = null;
   let viewsSource = "unavailable";
   if (core && core.views > 0) {
@@ -238,6 +240,12 @@ async function getVideoMetrics(youtubeId, video) {
     views = video.view_count;
     viewsSource = "catalog_snapshot";
   }
+
+  const engagedViews = core && core.engagedViews != null && core.engagedViews > 0 ? core.engagedViews : null;
+  const engagedViewRatio =
+    engagedViews != null && views != null && views > 0
+      ? Number(((engagedViews / views) * 100).toFixed(1))
+      : null;
 
   const retentionRate = core && core.retentionRate > 0 ? core.retentionRate : null;
   const avgViewDurationSec = core && core.avgViewDurationSec > 0 ? core.avgViewDurationSec : null;
@@ -278,15 +286,28 @@ async function getVideoMetrics(youtubeId, video) {
   const rawSubsLost = core && Number.isFinite(core.subsLost) ? core.subsLost : null;
   const rawNetSubs = rawSubsGained != null && rawSubsLost != null ? rawSubsGained - rawSubsLost : null;
   const coreAudienceIntensity = core
-    ? computeCoreAudienceIntensity({ likes: core.likes, comments: core.comments, shares: core.shares, views: core.views })
+    ? computeCoreAudienceIntensity({
+        likes: core.likes,
+        comments: core.comments,
+        shares: core.shares,
+        views: core.views,
+        engagedViews: core.engagedViews,
+      })
     : null;
-  const subConversionRate = core ? computeSubConversionRate({ netSubs: rawNetSubs, views: core.views }) : null;
+  const subConversionRate = core
+    ? computeSubConversionRate({
+        netSubs: rawNetSubs,
+        views: core.views,
+        engagedViews: core.engagedViews,
+      })
+    : null;
 
   const scoreResult = scoreSatisfaction({
     retentionPct: retentionRate,
     durationSec,
     subConversionRate,
     views: core?.views ?? views,
+    engagedViews: core?.engagedViews ?? engagedViews,
     basis: "lifetime",
   });
 
@@ -297,6 +318,7 @@ async function getVideoMetrics(youtubeId, video) {
         available: true,
         partial: scoreResult.partial,
         confidence: scoreResult.confidence,
+        viewsBasis: scoreResult.viewsBasis,
         components: scoreResult.components,
         methodology: SATISFACTION_METHODOLOGY_NOTE,
       }
@@ -315,6 +337,8 @@ async function getVideoMetrics(youtubeId, video) {
   const ctr = videoReach ? videoReach.ctr : null;
   const channelBaselineCtr = getChannelCtrBaseline();
 
+  const effectiveScoreViews = engagedViews ?? views;
+
   const unavailable = [];
   if (views == null) unavailable.push("views");
   if (impressions == null) unavailable.push("impressions");
@@ -326,13 +350,17 @@ async function getVideoMetrics(youtubeId, video) {
   if (!retentionCurve) unavailable.push("retention curve");
   if (!trafficShare) unavailable.push("traffic sources");
   if (netSubs == null) unavailable.push("net subscribers");
-  if (!satisfactionScore.available || (views != null && views < 250)) unavailable.push("viewer satisfaction score");
+  if (!satisfactionScore.available || (effectiveScoreViews != null && effectiveScoreViews < 250)) {
+    unavailable.push("viewer satisfaction score");
+  }
 
   return {
     isOAuthConnected: oauthConnected,
     isLiveStudioData: isLive,
     viewsSource,
     views,
+    engagedViews,
+    engagedViewRatio,
     impressions,
     ctr,
     reachSource: videoReach ? "youtube_reporting_api" : null,
@@ -394,8 +422,12 @@ async function generateAIEvaluation(video, metrics) {
   // stated as unavailable so the model says so instead of inventing a diagnosis.
   const metricLines = [];
   if (metrics.views != null) {
-    const sourceNote = metrics.viewsSource === "catalog_snapshot" ? " (from catalog sync, not Studio)" : "";
-    metricLines.push(`- Total Views: ${metrics.views.toLocaleString()}${sourceNote}`);
+    const sourceNote = metrics.viewsSource === "catalog_snapshot" ? " (from catalog sync, not Studio)" : " (first-frame exposure count per YouTube's Aug 24, 2026 view model)";
+    metricLines.push(`- Total Public Views: ${metrics.views.toLocaleString()}${sourceNote}`);
+  }
+  if (metrics.engagedViews != null) {
+    const ratioNote = metrics.engagedViewRatio != null ? ` (${metrics.engagedViewRatio}% of public views)` : "";
+    metricLines.push(`- Engaged Views (intentional clicks / watched past initial frames): ${metrics.engagedViews.toLocaleString()}${ratioNote}`);
   }
   if (metrics.impressions != null) {
     metricLines.push(`- Impressions: ${metrics.impressions.toLocaleString()} (measured via YouTube Reporting API${metrics.reachDays ? `, ${metrics.reachDays} days recorded` : ""})`);
@@ -423,10 +455,12 @@ async function generateAIEvaluation(video, metrics) {
     metricLines.push(`- ${parts.join(", ")}`);
   }
   if (metrics.trafficShare) {
-    metricLines.push(`- Traffic Sources: Browse ${metrics.trafficShare.browse}%, Suggested ${metrics.trafficShare.suggested}%, Search ${metrics.trafficShare.search}%, Other ${metrics.trafficShare.other}%`);
+    const basisNote = metrics.trafficShare.basis === "engaged_views" ? " (weighted by Engaged Views)" : "";
+    metricLines.push(`- Traffic Sources${basisNote}: Browse ${metrics.trafficShare.browse}%, Suggested ${metrics.trafficShare.suggested}%, Search ${metrics.trafficShare.search}%, Other ${metrics.trafficShare.other}%`);
   }
   if (metrics.satisfactionScore?.available) {
-    const confNote = metrics.satisfactionScore.confidence === "low" ? " (low confidence — under 1,000 views)" : "";
+    const viewsLabel = metrics.satisfactionScore.viewsBasis === "engaged_views" ? "engaged views" : "views";
+    const confNote = metrics.satisfactionScore.confidence === "low" ? ` (low confidence — under 1,000 ${viewsLabel})` : "";
     metricLines.push(`- Viewer Satisfaction Score (measured proxy, not an official YouTube metric): ${metrics.satisfactionScore.score}/100${confNote}`);
   }
   if (metrics.retentionCliff?.detected) {
@@ -455,7 +489,9 @@ async function generateAIEvaluation(video, metrics) {
   const hasHookData = metrics.hookDropPercent != null;
 
   // Context-aware data availability safeguards
-  const dataSafeguards = [];
+  const dataSafeguards = [
+    `- YOUTUBE VIEW COUNT MODEL (effective 2026-08-24): Public Views count from the very first frame of playback (including muted Home/Browse thumbnail hover auto-plays), so Public Views can legitimately exceed Impressions * CTR. Engaged Views, Impressions CTR, Average View Duration, and Retention % remain anchored to intentional viewer behavior. Never treat a gap between Public Views and Engaged Views (or Impressions * CTR) as an error or bot traffic.`,
+  ];
   if (hasHookData) {
     dataSafeguards.push(`- Measured 30-second hook drop-off: -${metrics.hookDropPercent}%. Ground hook analysis in this number and transcript.`);
   } else {

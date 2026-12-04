@@ -131,21 +131,50 @@ async function deriveCategoryBenchmarks(periodDays = 365) {
   const startDate = new Date(now.getTime() - periodDays * 86400000).toISOString().split("T")[0];
 
   const ytAnalytics = google.youtubeAnalytics({ version: "v2", auth });
-  const data = await queryAnalytics(ytAnalytics, {
+  let hasEngaged = true;
+  let data = await queryAnalytics(ytAnalytics, {
     ids: "channel==MINE",
     startDate,
     endDate,
     dimensions: "video",
-    metrics: "views,averageViewDuration,averageViewPercentage",
+    metrics: "views,engagedViews,averageViewDuration,averageViewPercentage",
     sort: "-views",
     maxResults: 200,
-  }, "category benchmark derivation");
+  }, "category benchmark derivation (with engagedViews)");
+
+  if (!data) {
+    hasEngaged = false;
+    data = await queryAnalytics(ytAnalytics, {
+      ids: "channel==MINE",
+      startDate,
+      endDate,
+      dimensions: "video",
+      metrics: "views,averageViewDuration,averageViewPercentage",
+      sort: "-views",
+      maxResults: 200,
+    }, "category benchmark derivation");
+  }
 
   if (!data || !data.rows || data.rows.length === 0) {
     return { success: false, error: "No per-video analytics rows were returned for this window." };
   }
 
-  const byVideo = new Map(data.rows.map((r) => [r[0], { views: r[1] || 0, avd: r[2] || 0, pct: r[3] || 0 }]));
+  const byVideo = new Map(
+    data.rows.map((r) => {
+      const offset = hasEngaged ? 1 : 0;
+      const views = r[1] || 0;
+      const engagedViews = hasEngaged && r[2] != null ? r[2] : null;
+      return [
+        r[0],
+        {
+          views,
+          weightViews: engagedViews != null && engagedViews > 0 ? engagedViews : views,
+          avd: r[2 + offset] || 0,
+          pct: r[3 + offset] || 0,
+        },
+      ];
+    })
+  );
   const categories = getCategories();
   const updated = [];
 
@@ -158,13 +187,14 @@ async function deriveCategoryBenchmarks(periodDays = 365) {
 
     if (vids.length === 0) continue;
 
-    // Weight by views so one tiny video cannot swing a category average.
+    // Weight by engagedViews (fallback views) so neither tiny videos nor muted
+    // Home-feed hover auto-plays swing a category average.
     let totalViews = 0, wPct = 0, wAvd = 0;
     vids.forEach((id) => {
       const m = byVideo.get(id);
-      totalViews += m.views;
-      wPct += m.pct * m.views;
-      wAvd += m.avd * m.views;
+      totalViews += m.weightViews;
+      wPct += m.pct * m.weightViews;
+      wAvd += m.avd * m.weightViews;
     });
     if (totalViews <= 0) continue;
 
@@ -935,6 +965,9 @@ function calcPctChange(curr, prev) {
 // threshold silently dropped genuine short long-form videos from every metric.
 const SHORTS_MAX_SEC = 180;
 
+// Date YouTube shifted public `views` across long-form VOD to first-frame exposure.
+const YT_FIRST_FRAME_VIEW_UPDATE_DATE = "2026-08-24";
+
 function isLongForm(video) {
   const sec = parseDurationSec(video.duration);
   // Unknown duration is not evidence of long-form. It is excluded and counted.
@@ -958,8 +991,24 @@ async function queryAnalytics(ytAnalytics, params, label) {
 // joined against the local video catalog, so it stays correct even if the
 // local catalog's duration data is incomplete -- the same class of bug fixed
 // in server/media-kit.js.
+// Normalised row shape: [views, engagedViews, estMinutes, likes, comments, shares, avp, subsGained, subsLost]
 async function queryLongFormChannelMetrics(ytAnalytics, startDate, endDate, label) {
-  const data = await queryAnalytics(
+  const withEngaged = await queryAnalytics(
+    ytAnalytics,
+    {
+      ids: "channel==MINE",
+      startDate,
+      endDate,
+      metrics: "views,engagedViews,estimatedMinutesWatched,likes,comments,shares,averageViewPercentage,subscribersGained,subscribersLost",
+      filters: "creatorContentType==video_on_demand",
+    },
+    `${label} (Long-Form with engagedViews)`
+  );
+  if (withEngaged?.rows?.[0]) {
+    return withEngaged.rows[0];
+  }
+
+  const fallback = await queryAnalytics(
     ytAnalytics,
     {
       ids: "channel==MINE",
@@ -970,11 +1019,32 @@ async function queryLongFormChannelMetrics(ytAnalytics, startDate, endDate, labe
     },
     `${label} (Long-Form)`
   );
-  return data?.rows?.[0] || null;
+  const r = fallback?.rows?.[0];
+  if (!r) return null;
+  return [r[0], null, r[1], r[2], r[3], r[4], r[5], r[6], r[7]];
 }
 
+// Normalised row shape: [videoId, views, engagedViews, avp, subsGained, subsLost]
 async function queryLongFormVideoMetrics(ytAnalytics, startDate, endDate, label = "videos") {
-  const data = await queryAnalytics(
+  const withEngaged = await queryAnalytics(
+    ytAnalytics,
+    {
+      ids: "channel==MINE",
+      startDate,
+      endDate,
+      dimensions: "video",
+      metrics: "views,engagedViews,averageViewPercentage,subscribersGained,subscribersLost",
+      filters: "creatorContentType==video_on_demand",
+      sort: "-views",
+      maxResults: 200,
+    },
+    `${label} (Long-Form Video Breakdown with engagedViews)`
+  );
+  if (withEngaged?.rows) {
+    return withEngaged.rows;
+  }
+
+  const fallback = await queryAnalytics(
     ytAnalytics,
     {
       ids: "channel==MINE",
@@ -988,7 +1058,7 @@ async function queryLongFormVideoMetrics(ytAnalytics, startDate, endDate, label 
     },
     `${label} (Long-Form Video Breakdown)`
   );
-  return data?.rows || [];
+  return (fallback?.rows || []).map((r) => [r[0], r[1], null, r[2], r[3], r[4]]);
 }
 
 async function fetchVideoDurations(ytData, videoIds) {
@@ -1040,7 +1110,7 @@ async function fetchVideoDurations(ytData, videoIds) {
   return durationMap;
 }
 
-function computeAggregateSatisfactionScore(videoRows, durationMap, totalLongFormViews) {
+function computeAggregateSatisfactionScore(videoRows, durationMap, totalLongFormViews, totalLongFormEngagedViews = null) {
   if (!videoRows || videoRows.length === 0) {
     return { score: null, videosScored: 0, coverage: null };
   }
@@ -1049,11 +1119,14 @@ function computeAggregateSatisfactionScore(videoRows, durationMap, totalLongForm
   let scoredViews = 0;
   let videosScored = 0;
   let unresolvableCount = 0;
+  let anyEngaged = false;
 
   for (const row of videoRows) {
-    const [videoId, views, avp, subsGained, subsLost] = row;
-    // Only include videos with >= 100 window views
-    if (views == null || views < 100) {
+    const [videoId, views, engagedViews, avp, subsGained, subsLost] = row;
+    const hasEngaged = engagedViews != null && engagedViews > 0;
+    const effectiveViews = hasEngaged ? engagedViews : views;
+    // Only include videos with >= 100 window engaged views (fallback views)
+    if (effectiveViews == null || effectiveViews < 100) {
       continue;
     }
 
@@ -1064,20 +1137,22 @@ function computeAggregateSatisfactionScore(videoRows, durationMap, totalLongForm
     }
 
     const netSubs = subsGained != null && subsLost != null ? subsGained - subsLost : null;
-    const subConversionRate = computeSubConversionRate({ netSubs, views });
+    const subConversionRate = computeSubConversionRate({ netSubs, views, engagedViews });
 
     const scored = scoreSatisfaction({
       retentionPct: avp,
       durationSec,
       subConversionRate,
       views,
+      engagedViews,
       basis: "window",
     });
 
     if (scored && scored.score != null) {
-      weightedScoreSum += scored.score * views;
-      scoredViews += views;
+      weightedScoreSum += scored.score * effectiveViews;
+      scoredViews += effectiveViews;
       videosScored++;
+      if (hasEngaged) anyEngaged = true;
     }
   }
 
@@ -1086,34 +1161,40 @@ function computeAggregateSatisfactionScore(videoRows, durationMap, totalLongForm
   }
 
   const score = scoredViews > 0 ? Math.round(weightedScoreSum / scoredViews) : null;
-  const coverage = totalLongFormViews && totalLongFormViews > 0
-    ? Number((scoredViews / totalLongFormViews).toFixed(3))
+  const totalDenom =
+    anyEngaged && totalLongFormEngagedViews && totalLongFormEngagedViews > 0
+      ? totalLongFormEngagedViews
+      : totalLongFormViews;
+  const coverage = totalDenom && totalDenom > 0
+    ? Number(Math.min(1, scoredViews / totalDenom).toFixed(3))
     : null;
 
   return {
     score,
     videosScored,
     coverage,
+    viewsBasis: anyEngaged ? "engaged_views" : "views",
   };
 }
 
 // Derives every value the scorecard needs from one long-form channel metrics row:
-// views, watch hours, retention %, Core-Audience Intensity %, net subscribers, and net sub conversion rate %.
+// views, engagedViews, watch hours, retention %, Core-Audience Intensity %, net subscribers, and net sub conversion rate %.
 // Any missing input yields a null component rather than a guessed one.
 function deriveLongFormMetrics(row) {
   if (!row) {
-    return { views: null, watchHours: null, retention: null, coreAudienceIntensity: null, engagementRate: null, netSubs: null, subConversionRate: null };
+    return { views: null, engagedViews: null, watchHours: null, retention: null, coreAudienceIntensity: null, engagementRate: null, netSubs: null, subConversionRate: null };
   }
 
-  const [views, estMinutes, likes, comments, shares, avp, subsGained, subsLost] = row;
+  const [views, engagedViews, estMinutes, likes, comments, shares, avp, subsGained, subsLost] = row;
   const watchHours = estMinutes != null ? Number((estMinutes / 60).toFixed(1)) : null;
   const retention = avp != null ? Number(avp.toFixed(1)) : null;
   const netSubs = subsGained != null && subsLost != null ? subsGained - subsLost : null;
-  const coreAudienceIntensity = computeCoreAudienceIntensity({ likes, comments, shares, views });
-  const subConversionRate = computeSubConversionRate({ netSubs, views });
+  const coreAudienceIntensity = computeCoreAudienceIntensity({ likes, comments, shares, views, engagedViews });
+  const subConversionRate = computeSubConversionRate({ netSubs, views, engagedViews });
 
   return {
     views: views ?? null,
+    engagedViews: engagedViews != null && engagedViews > 0 ? engagedViews : null,
     watchHours,
     retention,
     coreAudienceIntensity,
@@ -1125,13 +1206,15 @@ function deriveLongFormMetrics(row) {
 
 function summariseTraffic(rows) {
   if (!rows || rows.length === 0) return null;
-  const total = rows.reduce((s, r) => s + (r[1] || 0), 0);
+  const totalEngaged = rows.reduce((s, r) => s + (r.length > 2 ? (r[2] || 0) : 0), 0);
+  const useEngaged = totalEngaged > 0;
+  const total = rows.reduce((s, r) => s + (useEngaged ? (r[2] || 0) : (r[1] || 0)), 0);
   if (total <= 0) return null;
 
   let browse = 0, suggested = 0, search = 0, other = 0;
   rows.forEach((r) => {
     const type = String(r[0]);
-    const v = r[1] || 0;
+    const v = useEngaged ? (r[2] || 0) : (r[1] || 0);
     if (type.includes("BROWSE") || type.includes("HOME") || type.includes("SUBSCRIBER")) browse += v;
     else if (type.includes("SUGGESTED") || type.includes("RELATED")) suggested += v;
     else if (type.includes("SEARCH")) search += v;
@@ -1139,7 +1222,13 @@ function summariseTraffic(rows) {
   });
 
   const pct = (n) => Number(((n / total) * 100).toFixed(1));
-  return { browse: pct(browse), suggested: pct(suggested), search: pct(search), other: pct(other) };
+  return {
+    browse: pct(browse),
+    suggested: pct(suggested),
+    search: pct(search),
+    other: pct(other),
+    basis: useEngaged ? "engaged_views" : "views",
+  };
 }
 
 async function getChannelHealthReport(periodDays = 28) {
@@ -1181,6 +1270,18 @@ async function getChannelHealthReport(periodDays = 28) {
       console.warn("Could not fetch channel subscriber count:", e.message);
     }
 
+    const queryTrafficWithEngaged = async (sDate, eDate, lbl) => {
+      const resEng = await queryAnalytics(ytAnalytics, {
+        ids: "channel==MINE", startDate: sDate, endDate: eDate,
+        dimensions: "insightTrafficSourceType", metrics: "views,engagedViews", sort: "-views",
+      }, `${lbl} (with engagedViews)`);
+      if (resEng?.rows) return resEng;
+      return queryAnalytics(ytAnalytics, {
+        ids: "channel==MINE", startDate: sDate, endDate: eDate,
+        dimensions: "insightTrafficSourceType", metrics: "views", sort: "-views",
+      }, lbl);
+    };
+
     const [
       top,
       traffic,
@@ -1195,16 +1296,10 @@ async function getChannelHealthReport(periodDays = 28) {
         dimensions: "video", metrics: "views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage",
         sort: "-views", maxResults: 50,
       }, "top videos"),
-      queryAnalytics(ytAnalytics, {
-        ids: "channel==MINE", startDate: startDateStr, endDate: endDateStr,
-        dimensions: "insightTrafficSourceType", metrics: "views", sort: "-views",
-      }, "traffic sources"),
+      queryTrafficWithEngaged(startDateStr, endDateStr, "traffic sources"),
       // The prior-period traffic split used to be a hardcoded object, which made
       // every shift arrow meaningless. It is now measured.
-      queryAnalytics(ytAnalytics, {
-        ids: "channel==MINE", startDate: priorStartDateStr, endDate: startDateStr,
-        dimensions: "insightTrafficSourceType", metrics: "views", sort: "-views",
-      }, "prior traffic sources"),
+      queryTrafficWithEngaged(priorStartDateStr, startDateStr, "prior traffic sources"),
       queryLongFormChannelMetrics(ytAnalytics, startDateStr, endDateStr, "current period"),
       queryLongFormChannelMetrics(ytAnalytics, priorStartDateStr, startDateStr, "prior period"),
       queryLongFormVideoMetrics(ytAnalytics, startDateStr, endDateStr, "current period"),
@@ -1237,11 +1332,13 @@ async function getChannelHealthReport(periodDays = 28) {
   const lfPriorInputs = deriveLongFormMetrics(longFormPriorRow);
 
   const currViews = lfCurrInputs.views;
+  const currEngagedViews = lfCurrInputs.engagedViews;
   const currWatchHours = lfCurrInputs.watchHours;
   const currAvgRetention = lfCurrInputs.retention;
   const currNetSubs = lfCurrInputs.netSubs;
 
   const priorViews = lfPriorInputs.views;
+  const priorEngagedViews = lfPriorInputs.engagedViews;
   const priorWatchHours = lfPriorInputs.watchHours;
   const priorAvgRetention = lfPriorInputs.retention;
   const priorNetSubs = lfPriorInputs.netSubs;
@@ -1249,27 +1346,30 @@ async function getChannelHealthReport(periodDays = 28) {
   const trafficShare = summariseTraffic(trafficLive);
   const priorTrafficShare = summariseTraffic(priorTrafficLive);
 
-  const metric = (value, prior, label, note) => ({
+  const metric = (value, prior, label, note, subNote = null) => ({
     value,
     prior,
     pctChange: value != null && prior != null ? calcPctChange(value, prior) : null,
     label,
     available: value != null,
     note: note || null,
+    subNote: subNote || null,
   });
 
   // ---- Viewer Satisfaction Score (v2, long-form only) ----
-  // Aggregated as the view-weighted mean of per-video scores on a duration-adjusted
-  // 28-day window baseline for videos with >= 100 window views.
+  // Aggregated as the engaged-view-weighted mean of per-video scores on a duration-adjusted
+  // 28-day window baseline for videos with >= 100 window engaged views.
   const currSatisfaction = computeAggregateSatisfactionScore(
     longFormCurrVideos,
     durationMap,
-    lfCurrInputs.views
+    lfCurrInputs.views,
+    lfCurrInputs.engagedViews
   );
   const priorSatisfaction = computeAggregateSatisfactionScore(
     longFormPriorVideos,
     durationMap,
-    lfPriorInputs.views
+    lfPriorInputs.views,
+    lfPriorInputs.engagedViews
   );
 
   const satisfactionScoreValue = currSatisfaction.score;
@@ -1286,6 +1386,7 @@ async function getChannelHealthReport(periodDays = 28) {
     available: satisfactionScoreValue != null,
     videosScored: currSatisfaction.videosScored,
     coverage: currSatisfaction.coverage,
+    viewsBasis: currSatisfaction.viewsBasis,
     scoreVersion: SCORE_VERSION,
     components: {
       retention: metric(lfCurrInputs.retention, lfPriorInputs.retention, "Avg % Viewed (Long-Form)"),
@@ -1299,7 +1400,7 @@ async function getChannelHealthReport(periodDays = 28) {
       },
       subConversionRate: metric(lfCurrInputs.subConversionRate, lfPriorInputs.subConversionRate, "Net Subscriber Conversion (Long-Form)"),
     },
-    methodology: `${SATISFACTION_METHODOLOGY_NOTE} Shorts, Live, and non-video-on-demand content are excluded via YouTube's own content-type classification. Scored across videos with ≥100 window views using a duration-adjusted window baseline.`,
+    methodology: `${SATISFACTION_METHODOLOGY_NOTE} Shorts, Live, and non-video-on-demand content are excluded via YouTube's own content-type classification. Scored across videos with ≥100 window engaged views using a duration-adjusted window baseline.`,
   };
 
   const currReach = getChannelReachSummary(startDateStr, endDateStr);
@@ -1331,9 +1432,15 @@ async function getChannelHealthReport(periodDays = 28) {
     avgCtrMetric = metric(null, null, "Channel Avg CTR", "YouTube Reach reporting job not registered. Click to set up.");
   }
 
+  const engagedSubNote =
+    currEngagedViews != null && currViews != null && currViews > 0
+      ? `Engaged: ${currEngagedViews.toLocaleString()} (${Math.round((currEngagedViews / currViews) * 100)}%)`
+      : null;
+
   const scorecard = {
     totalSubscribers: metric(totalSubscribers, null, "Total Subscribers"),
-    views: metric(currViews, priorViews, "Total Views"),
+    views: metric(currViews, priorViews, "Total Views", null, engagedSubNote),
+    engagedViews: metric(currEngagedViews, priorEngagedViews, "Engaged Views"),
     impressions: impressionsMetric,
     avgCtr: avgCtrMetric,
     watchTimeHours: metric(currWatchHours, priorWatchHours, "Watch Time (Hours)"),
@@ -1453,6 +1560,10 @@ async function getChannelHealthReport(periodDays = 28) {
   ).length;
   const uncategorisedCount = longFormVideos.filter((v) => !v.content_type).length;
 
+  const crossesViewModelUpdate =
+    priorStartDateStr < YT_FIRST_FRAME_VIEW_UPDATE_DATE &&
+    endDateStr >= YT_FIRST_FRAME_VIEW_UPDATE_DATE;
+
   const flags = {
     pendingAiCount: allVideos.filter((v) => v.category_source === "ai_inferred").length,
     needsReviewCount,
@@ -1462,6 +1573,7 @@ async function getChannelHealthReport(periodDays = 28) {
     underperformingCount: bottomUnderperformers.length,
     underperformingVideos: bottomUnderperformers,
     decliningCategories: categoryStats.filter((c) => c.trajectory === "down"),
+    crossesViewModelUpdate,
   };
 
   const audienceShift = {
@@ -1533,9 +1645,14 @@ function buildHealthDataBlock(report) {
   parts.push(`DATA SOURCE: ${report.isLiveStudioData ? "YouTube Analytics API (measured)" : "YouTube Analytics is NOT connected — almost no performance data is available"}`);
   parts.push("");
   parts.push("SCORECARD:");
-  ["totalSubscribers", "views", "impressions", "avgCtr", "watchTimeHours", "suggestedShare", "avgRetention", "netSubs"].forEach((k) => {
+  ["totalSubscribers", "views", "engagedViews", "impressions", "avgCtr", "watchTimeHours", "suggestedShare", "avgRetention", "netSubs"].forEach((k) => {
+    if (k === "engagedViews" && (!s.engagedViews || !s.engagedViews.available)) return;
     parts.push(line(s[k]));
   });
+  parts.push("NOTE ON YOUTUBE VIEW MODEL (effective 2026-08-24): Total Views count from the first frame of playback (including muted Home/Browse hover auto-plays), while Engaged Views, CTR, Watch Time, and Avg % Viewed reflect intentional viewing.");
+  if (report.flags?.crossesViewModelUpdate) {
+    parts.push("BOUNDARY WARNING: This reporting or prior comparison window crosses 2026-08-24, when YouTube switched public views to first-frame counting without adjusting earlier dates. Judge period-over-period demand using Engaged Views, Watch Time, and Retention rather than raw Total Views.");
+  }
 
   parts.push("");
   parts.push(`UPLOADS: ${report.uploadsThisPeriod} long-form videos this period vs ${report.uploadsPriorPeriod} in the prior period.`);

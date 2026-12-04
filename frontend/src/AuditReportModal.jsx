@@ -570,7 +570,13 @@ export default function AuditReportModal({ isOpen, onClose, youtubeId, videoTitl
                   <MetricCard
                     label="Total Views"
                     value={metrics.views != null ? metrics.views.toLocaleString() : "\u2014"}
-                    sub={metrics.viewsSource === "catalog_snapshot" ? "From catalog sync" : undefined}
+                    sub={
+                      metrics.viewsSource === "catalog_snapshot"
+                        ? "From catalog sync"
+                        : metrics.engagedViews != null
+                        ? `Engaged: ${metrics.engagedViews.toLocaleString()}${metrics.engagedViewRatio != null ? ` (${metrics.engagedViewRatio}%)` : ""}`
+                        : undefined
+                    }
                     icon={Eye}
                     color={metrics.views != null ? "text-white" : "text-slate-600"}
                   />
@@ -635,7 +641,7 @@ export default function AuditReportModal({ isOpen, onClose, youtubeId, videoTitl
                       </h4>
                       {metrics.satisfactionScore?.confidence === "low" && (
                         <span className="text-[10px] font-semibold text-amber-400 bg-amber-950/40 border border-amber-500/30 px-2 py-0.5 rounded">
-                          low confidence &mdash; under 1,000 views
+                          low confidence &mdash; under 1,000 {metrics.satisfactionScore?.viewsBasis === "engaged_views" ? "engaged views" : "views"}
                         </span>
                       )}
                     </div>
@@ -701,7 +707,7 @@ export default function AuditReportModal({ isOpen, onClose, youtubeId, videoTitl
                                 ? `${metrics.satisfactionScore.components.engagementRate}%`
                                 : "—"
                             }
-                            sub="actions / view"
+                            sub={metrics.engagedViews != null ? "actions / engaged view" : "actions / view"}
                             icon={Heart}
                             color="text-rose-400"
                           />
@@ -715,7 +721,13 @@ export default function AuditReportModal({ isOpen, onClose, youtubeId, videoTitl
                               ? `${metrics.satisfactionScore.components.subConversionRate}%`
                               : "—"
                           }
-                          sub={metrics.satisfactionScore.partial ? "calibrated neutral (no sub data)" : "subs / view"}
+                          sub={
+                            metrics.satisfactionScore.partial
+                              ? "calibrated neutral (no sub data)"
+                              : metrics.satisfactionScore?.viewsBasis === "engaged_views"
+                              ? "subs / engaged view"
+                              : "subs / view"
+                          }
                           icon={Users}
                           color="text-teal-400"
                         />
@@ -723,8 +735,8 @@ export default function AuditReportModal({ isOpen, onClose, youtubeId, videoTitl
                     </div>
                   ) : (
                     <p className="text-xs text-slate-500 leading-relaxed">
-                      {metrics.views != null && metrics.views < 250
-                        ? "Video has under 250 views. Viewer Satisfaction Score requires a minimum of 250 views to avoid denominator noise."
+                      {(metrics.engagedViews ?? metrics.views) != null && (metrics.engagedViews ?? metrics.views) < 250
+                        ? `Video has under 250 ${metrics.engagedViews != null ? "engaged views" : "views"}. Viewer Satisfaction Score requires a minimum of 250 ${metrics.engagedViews != null ? "engaged views" : "views"} to avoid denominator noise.`
                         : metrics?.isOAuthConnected
                         ? "YouTube Analytics typically takes 48–72 hours after upload to aggregate watch time and retention. Refresh this report once analytics data is processed."
                         : "Not enough measured data for this video to compute a satisfaction score. Connect YouTube Analytics in Admin Settings, or refresh this report once analytics data is available."}
@@ -736,10 +748,17 @@ export default function AuditReportModal({ isOpen, onClose, youtubeId, videoTitl
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   {/* Traffic Sources */}
                   <div className="bg-slate-950/60 border border-slate-800 rounded-2xl p-5">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-cyan-400 mb-3 flex items-center gap-2">
-                      <Compass className="w-4 h-4" />
-                      <span>Traffic Source Breakdown</span>
-                    </h4>
+                    <div className="flex items-center justify-between gap-2 mb-3">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-cyan-400 flex items-center gap-2">
+                        <Compass className="w-4 h-4" />
+                        <span>Traffic Source Breakdown</span>
+                      </h4>
+                      {metrics.trafficShare?.basis === "engaged_views" && (
+                        <span className="text-[10px] font-semibold text-slate-400 bg-slate-900 border border-slate-800 px-2 py-0.5 rounded">
+                          By Engaged Views
+                        </span>
+                      )}
+                    </div>
                     {metrics.trafficShare ? (
                       <div className="space-y-3">
                         <ProgressBar label="Browse Features" pct={metrics.trafficShare.browse} color="bg-cyan-500" />

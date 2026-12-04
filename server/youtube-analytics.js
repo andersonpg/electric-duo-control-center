@@ -216,34 +216,51 @@ async function fetchLiveVideoAnalytics(youtubeId) {
     }
   }
 
-  // 1. Core Performance Report (Views, Watch Time, AVD, Retention %, Subs, Engagement)
+  // 1. Core Performance Report (Views, Engaged Views, Watch Time, AVD, Retention %, Subs, Engagement)
   let coreData = null;
-  const coreRes = await querySafe(
+  let hasEngagedCol = true;
+  let coreRes = await querySafe(
     {
       ids: "channel==MINE",
       startDate: "2020-01-01",
-      metrics: "views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,subscribersGained,subscribersLost,likes,comments,shares",
+      metrics: "views,engagedViews,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,subscribersGained,subscribersLost,likes,comments,shares",
       filters: `video==${youtubeId}`,
     },
-    `core metrics ${youtubeId}`
+    `core metrics (with engagedViews) ${youtubeId}`
   );
+
+  if (!coreRes) {
+    hasEngagedCol = false;
+    coreRes = await querySafe(
+      {
+        ids: "channel==MINE",
+        startDate: "2020-01-01",
+        metrics: "views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,subscribersGained,subscribersLost,likes,comments,shares",
+        filters: `video==${youtubeId}`,
+      },
+      `core metrics ${youtubeId}`
+    );
+  }
 
   if (coreRes?.rows && coreRes.rows.length > 0) {
     const r = coreRes.rows[0];
+    const offset = hasEngagedCol ? 1 : 0;
     const views = r[0] || 0;
-    const watchMinutes = Math.round(r[1] || 0);
+    const engagedViews = hasEngagedCol && r[1] != null ? r[1] : null;
+    const watchMinutes = Math.round(r[1 + offset] || 0);
     // Only treat as valid measured data if there is actual recorded activity
-    if (views > 0 || watchMinutes > 0) {
+    if (views > 0 || (engagedViews != null && engagedViews > 0) || watchMinutes > 0) {
       coreData = {
         views,
+        engagedViews,
         watchMinutes,
-        avgViewDurationSec: Math.round(r[2] || 0),
-        retentionRate: Number((r[3] || 0).toFixed(1)),
-        subsGained: r[4] || 0,
-        subsLost: r[5] || 0,
-        likes: r[6] || 0,
-        comments: r[7] || 0,
-        shares: r[8] || 0,
+        avgViewDurationSec: Math.round(r[2 + offset] || 0),
+        retentionRate: Number((r[3 + offset] || 0).toFixed(1)),
+        subsGained: r[4 + offset] || 0,
+        subsLost: r[5 + offset] || 0,
+        likes: r[6 + offset] || 0,
+        comments: r[7 + offset] || 0,
+        shares: r[8 + offset] || 0,
       };
     }
   }
@@ -275,42 +292,64 @@ async function fetchLiveVideoAnalytics(youtubeId) {
   }
 
   // 3. Traffic Source Breakdown Report
+  // Prefer engagedViews so muted Home-feed hover auto-plays (counted in public
+  // views since 2026-08-24) do not artificially inflate Browse share.
   let trafficShare = null;
-  const trafficRes = await querySafe(
+  let trafficHasEngaged = true;
+  let trafficRes = await querySafe(
     {
       ids: "channel==MINE",
       startDate: "2020-01-01",
-      metrics: "views",
+      metrics: "views,engagedViews",
       dimensions: "insightTrafficSourceType",
       filters: `video==${youtubeId}`,
     },
-    `traffic sources ${youtubeId}`
+    `traffic sources (with engagedViews) ${youtubeId}`
   );
 
+  if (!trafficRes) {
+    trafficHasEngaged = false;
+    trafficRes = await querySafe(
+      {
+        ids: "channel==MINE",
+        startDate: "2020-01-01",
+        metrics: "views",
+        dimensions: "insightTrafficSourceType",
+        filters: `video==${youtubeId}`,
+      },
+      `traffic sources ${youtubeId}`
+    );
+  }
+
   if (trafficRes?.rows && trafficRes.rows.length > 0) {
-    let totalViews = 0;
+    const totalEngaged = trafficHasEngaged
+      ? trafficRes.rows.reduce((sum, row) => sum + (row[2] || 0), 0)
+      : 0;
+    const useEngaged = totalEngaged > 0;
+
+    let totalWeight = 0;
     const counts = { browse: 0, suggested: 0, search: 0, other: 0 };
 
-    trafficRes.rows.forEach(([source, count]) => {
-      totalViews += count;
+    trafficRes.rows.forEach((row) => {
+      const source = row[0];
+      const count = useEngaged ? (row[2] || 0) : (row[1] || 0);
+      totalWeight += count;
       if (source === "BROWSE" || source === "SUBSCRIBER") counts.browse += count;
-      else if (source === "RELATED_VIDEO") counts.suggested += count;
+      else if (source === "RELATED_VIDEO" || source === "SUGGESTED") counts.suggested += count;
       else if (source === "YT_SEARCH") counts.search += count;
       else counts.other += count;
     });
 
-    if (totalViews > 0) {
+    if (totalWeight > 0) {
+      const browsePct = Math.round((counts.browse / totalWeight) * 100);
+      const suggestedPct = Math.round((counts.suggested / totalWeight) * 100);
+      const searchPct = Math.round((counts.search / totalWeight) * 100);
       trafficShare = {
-        browse: Math.round((counts.browse / totalViews) * 100),
-        suggested: Math.round((counts.suggested / totalViews) * 100),
-        search: Math.round((counts.search / totalViews) * 100),
-        other: Math.max(
-          0,
-          100 -
-            (Math.round((counts.browse / totalViews) * 100) +
-              Math.round((counts.suggested / totalViews) * 100) +
-              Math.round((counts.search / totalViews) * 100))
-        ),
+        browse: browsePct,
+        suggested: suggestedPct,
+        search: searchPct,
+        other: Math.max(0, 100 - (browsePct + suggestedPct + searchPct)),
+        basis: useEngaged ? "engaged_views" : "views",
       };
     }
   }

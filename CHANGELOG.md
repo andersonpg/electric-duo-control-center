@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.8.0] - 2026-12-03
+
+### Changed & Added
+- **YouTube First-Frame Public View Update (`2026-08-24`) & `engagedViews` Integration**:
+  - **YouTube Analytics API (`server/youtube-analytics.js`)**: Added `engagedViews` to per-video core performance and traffic-source Analytics queries (with automatic fallback to standard `views` if rejected by any report combination), weighting traffic-source breakdowns by `engagedViews` so muted Home-feed thumbnail hover auto-plays do not artificially inflate Browse share.
+  - **Viewer Satisfaction Score (`server/satisfaction-score.js`, `scripts/calibrate-satisfaction.js`)**: Anchored Net Subscriber Conversion rate, Core-Audience Intensity, and minimum-view confidence gates (`250` minimum / `1,000` high confidence) to `engagedViews` when available so first-frame auto-play inflation does not depress post-August-2026 scores against historical calibration.
+  - **Video Audits (`server/audit.js`, `frontend/src/AuditReportModal.jsx`)**: Surfaced `engagedViews` and engaged-to-public view ratio alongside Total Public Views in the audit scorecard, traffic breakdown header, and Gemini diagnostic prompt, adding explicit view-model safeguards so `Public Views > Impressions * CTR` is recognized as normal inline playback rather than anomalous traffic.
+  - **Channel Health (`server/channel-health.js`, `frontend/src/ChannelHealth.jsx`)**: Added `engagedViews` to long-form channel, video, traffic-source, and category-benchmark queries; weighted aggregate satisfaction and category retention benchmarks by `engagedViews`; displayed Engaged Views sub-notes on the scorecard; and added a diagnostic flag + AI prompt guardrail whenever a comparison window crosses `2026-08-24`.
+  - **Competitor Comparison (`server/competitor-comparison.js`)**: Added replicability flag detection for post-`2026-08-24` outliers measured against pre-update rolling baselines, and added Gemini data-block context explaining that public Data API `viewCount` counts first-frame exposures while competitor `engagedViews` remain private to YouTube Studio.
+  - **Media Kit & Route 66 Sponsor Reports (`server/media-kit.js`, `server/route66-reports.js`, `frontend/src/Route66Reports.jsx`)**: Preserved public `views` as the headline reach metric while anchoring engagement-rate denominators and retention/AVD weighting to `engagedViews`, and restricted the Media Kit evergreen long-tail multiple (`views_365d / views_28d`) to same-regime windows when sufficient samples exist.
+
 ## [2.7.2] - 2026-12-03
 
 ### Fixed

@@ -151,17 +151,33 @@ async function calibrate() {
     const ytData = google.youtube({ version: "v3", auth });
 
     try {
-      // Query video lifetime metrics
-      const res = await ytAnalytics.reports.query({
-        ids: "channel==MINE",
-        startDate: "2020-01-01",
-        endDate: new Date().toISOString().split("T")[0],
-        dimensions: "video",
-        metrics: "views,averageViewPercentage,subscribersGained,subscribersLost",
-        filters: "creatorContentType==video_on_demand",
-        sort: "-views",
-        maxResults: 200,
-      });
+      // Query video lifetime metrics (prefer engagedViews post-2026-08-24 view model shift)
+      let hasEngaged = true;
+      let res;
+      try {
+        res = await ytAnalytics.reports.query({
+          ids: "channel==MINE",
+          startDate: "2020-01-01",
+          endDate: new Date().toISOString().split("T")[0],
+          dimensions: "video",
+          metrics: "views,engagedViews,averageViewPercentage,subscribersGained,subscribersLost",
+          filters: "creatorContentType==video_on_demand",
+          sort: "-views",
+          maxResults: 200,
+        });
+      } catch (_) {
+        hasEngaged = false;
+        res = await ytAnalytics.reports.query({
+          ids: "channel==MINE",
+          startDate: "2020-01-01",
+          endDate: new Date().toISOString().split("T")[0],
+          dimensions: "video",
+          metrics: "views,averageViewPercentage,subscribersGained,subscribersLost",
+          filters: "creatorContentType==video_on_demand",
+          sort: "-views",
+          maxResults: 200,
+        });
+      }
 
       const rows = res.data?.rows || [];
       console.log(`Received ${rows.length} video rows from YouTube Analytics.`);
@@ -183,9 +199,16 @@ async function calibrate() {
       }
 
       for (const row of rows) {
-        const [id, views, avp, subsGained, subsLost] = row;
+        const id = row[0];
+        const views = row[1] || 0;
+        const engagedViews = hasEngaged ? row[2] : null;
+        const offset = hasEngaged ? 1 : 0;
+        const avp = row[2 + offset];
+        const subsGained = row[3 + offset];
+        const subsLost = row[4 + offset];
+        const effectiveViews = engagedViews != null && engagedViews > 0 ? engagedViews : views;
         const durationSec = durationMap.get(id);
-        if (views >= 1000 && durationSec && durationSec > 180 && avp != null) {
+        if (effectiveViews >= 1000 && durationSec && durationSec > 180 && avp != null) {
           const d = clamp(durationSec, 180, 5400);
           trainingData.push({
             id,
@@ -196,7 +219,7 @@ async function calibrate() {
           });
 
           const netSubs = (subsGained || 0) - (subsLost || 0);
-          const subRate = (netSubs / views) * 100;
+          const subRate = (netSubs / effectiveViews) * 100;
           subConversionData.push(subRate);
         }
       }

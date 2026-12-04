@@ -212,6 +212,47 @@ const ultraLongPoorAvd = scoreSatisfaction({
 assert.strictEqual(ultraLongPoorAvd.components.retention.watchDurationCredit, null, "60m with low 1.2m AVD must not receive credit");
 console.log("✓ Absolute Watch Duration Credit for ultra-long videos verified");
 
+// 10. YouTube Aug 24, 2026 first-frame public view model: engagedViews precedence
+console.log("\n10. Testing engagedViews denominator & confidence threshold precedence...");
+const subRateEngaged = computeSubConversionRate({
+  netSubs: 10,
+  views: 2500,        // inflated first-frame public views
+  engagedViews: 1600, // intentional watches
+});
+assert.strictEqual(subRateEngaged, 0.625, `Sub conversion must divide by engagedViews when present (expected 0.625, got ${subRateEngaged})`);
+
+const intensityEngaged = computeCoreAudienceIntensity({
+  likes: 80,
+  comments: 10,
+  shares: 10,
+  views: 3000,
+  engagedViews: 2000,
+});
+assert.strictEqual(intensityEngaged, 5.0, `Core-Audience Intensity must divide by engagedViews when present (expected 5.0, got ${intensityEngaged})`);
+
+// Public views >= 250 (e.g. 320 first-frame auto-plays) but engagedViews < 250 (e.g. 190) -> null
+const gatedByEngagedFloor = scoreSatisfaction({
+  retentionPct: 30.0,
+  durationSec: 1200,
+  subConversionRate: 0.2,
+  views: 320,
+  engagedViews: 190,
+});
+assert.strictEqual(gatedByEngagedFloor, null, "Must return null when engagedViews < 250 even if public views >= 250");
+
+// Public views >= 1000 (e.g. 1250) but engagedViews in [250, 999] (e.g. 820) -> low confidence
+const gatedConfidence = scoreSatisfaction({
+  retentionPct: 30.0,
+  durationSec: 1200,
+  subConversionRate: 0.2,
+  views: 1250,
+  engagedViews: 820,
+});
+assert.ok(gatedConfidence !== null, "Must score when engagedViews >= 250");
+assert.strictEqual(gatedConfidence.confidence, "low", "Must mark confidence 'low' when engagedViews < 1000");
+assert.strictEqual(gatedConfidence.viewsBasis, "engaged_views", "Must record viewsBasis as 'engaged_views'");
+console.log("✓ engagedViews precedence for denominators and confidence thresholds verified");
+
 console.log("\n=========================================");
 console.log("ALL VIEWER SATISFACTION V2 TESTS PASSED!");
 console.log("=========================================\n");

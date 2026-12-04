@@ -351,6 +351,7 @@ export default function Route66Reports({
             </div>
             <div className="text-[10px] text-slate-600 mt-0.5">
               Avg {formatNumber(s.avgViewsPerVideo)} / video &middot; Median {formatNumber(s.medianViewsPerVideo)}
+              {s.totalEngagedViews != null ? ` · Engaged: ${formatNumber(s.totalEngagedViews)}` : ""}
             </div>
           </div>
 
@@ -846,6 +847,7 @@ export default function Route66Reports({
               <div className="text-[11px] text-slate-400 mt-1">
                 {s.videoCount} videos &middot; Avg {formatNumber(s.avgViewsPerVideo)} &middot; Median{" "}
                 {formatNumber(s.medianViewsPerVideo)}
+                {s.totalEngagedViews != null ? ` · Engaged: ${formatNumber(s.totalEngagedViews)}` : ""}
               </div>
             </div>
 

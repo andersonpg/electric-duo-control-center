@@ -330,34 +330,54 @@ async function generateRoute66Report(type) {
     const ytAnalytics = google.youtubeAnalytics({ version: "v2", auth: authClient });
     const batches = chunkArray(videoIds, 50);
 
-    // 2a. Per-video core metrics
+    // 2a. Per-video core metrics (prefer engagedViews alongside public views)
     for (let i = 0; i < batches.length; i++) {
       const batch = batches[i];
-      const coreRes = await queryAnalyticsSafe(
+      let hasEngaged = true;
+      let coreRes = await queryAnalyticsSafe(
         ytAnalytics,
         {
           ids: "channel==MINE",
           startDate: "2020-01-01",
           dimensions: "video",
           metrics:
-            "views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,comments,shares",
+            "views,engagedViews,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,comments,shares",
           filters: `video==${batch.join(",")}`,
           maxResults: 200,
         },
-        `${type} core batch ${i + 1}`
+        `${type} core batch ${i + 1} (with engagedViews)`
       );
+
+      if (!coreRes) {
+        hasEngaged = false;
+        coreRes = await queryAnalyticsSafe(
+          ytAnalytics,
+          {
+            ids: "channel==MINE",
+            startDate: "2020-01-01",
+            dimensions: "video",
+            metrics:
+              "views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,comments,shares",
+            filters: `video==${batch.join(",")}`,
+            maxResults: 200,
+          },
+          `${type} core batch ${i + 1}`
+        );
+      }
 
       if (coreRes?.rows) {
         analyticsAvailable = true;
+        const offset = hasEngaged ? 1 : 0;
         for (const r of coreRes.rows) {
           analyticsByVideo.set(r[0], {
             views: r[1] || 0,
-            watchMinutes: r[2] || 0,
-            avgViewDurationSec: Math.round(r[3] || 0),
-            avgViewPercentage: Number((r[4] || 0).toFixed(1)),
-            likes: r[5] || 0,
-            comments: r[6] || 0,
-            shares: r[7] || 0,
+            engagedViews: hasEngaged && r[2] != null ? r[2] : null,
+            watchMinutes: r[2 + offset] || 0,
+            avgViewDurationSec: Math.round(r[3 + offset] || 0),
+            avgViewPercentage: Number((r[4 + offset] || 0).toFixed(1)),
+            likes: r[5 + offset] || 0,
+            comments: r[6 + offset] || 0,
+            shares: r[7 + offset] || 0,
           });
         }
       }
@@ -591,6 +611,7 @@ async function generateRoute66Report(type) {
 
   // 3. Merge per-video metrics & compute playlist aggregates
   let totalViews = 0;
+  let totalEngagedViews = 0;
   let totalWatchMinutes = 0;
   let totalImpressions = 0;
   let weightedCtrNumerator = 0;
@@ -608,6 +629,8 @@ async function generateRoute66Report(type) {
     const r = reachMap.get(v.youtubeId);
 
     const views = a && a.views > 0 ? a.views : v.publicViews;
+    const engagedViews = a && a.engagedViews != null && a.engagedViews > 0 ? a.engagedViews : null;
+    const intentionalViews = engagedViews ?? views;
     const watchMinutes = a ? a.watchMinutes : 0;
     const watchHours = Number((watchMinutes / 60).toFixed(1));
     const avgViewDurationSec = a ? a.avgViewDurationSec : 0;
@@ -618,9 +641,11 @@ async function generateRoute66Report(type) {
     const impressions = r ? r.impressions : 0;
     const ctr = r ? r.ctr : null;
     const totalInteractions = likes + comments + shares;
-    const engagementRate = views > 0 ? Number(((totalInteractions / views) * 100).toFixed(2)) : 0;
+    const engagementRate =
+      intentionalViews > 0 ? Number(((totalInteractions / intentionalViews) * 100).toFixed(2)) : 0;
 
     totalViews += views;
+    if (engagedViews != null) totalEngagedViews += engagedViews;
     totalWatchMinutes += watchMinutes;
     totalDurationSec += v.durationSec;
     totalLikes += likes;
@@ -636,9 +661,10 @@ async function generateRoute66Report(type) {
     }
 
     if (a && a.views > 0) {
-      analyticsViewsSum += a.views;
-      weightedAvdNumerator += a.views * avgViewDurationSec;
-      weightedRetentionNumerator += a.views * avgViewPercentage;
+      const weightViews = engagedViews ?? a.views;
+      analyticsViewsSum += weightViews;
+      weightedAvdNumerator += weightViews * avgViewDurationSec;
+      weightedRetentionNumerator += weightViews * avgViewPercentage;
     }
 
     return {
@@ -651,6 +677,7 @@ async function generateRoute66Report(type) {
       durationFormatted: v.durationFormatted,
       position: v.position,
       views,
+      engagedViews,
       watchMinutes: Math.round(watchMinutes),
       watchHours,
       impressions,
@@ -674,9 +701,11 @@ async function generateRoute66Report(type) {
   const weightedCtr =
     totalImpressions > 0 ? Number((weightedCtrNumerator / totalImpressions).toFixed(2)) : null;
   const totalEngagements = totalLikes + totalComments + totalShares;
+  const engagementDenom = totalEngagedViews > 0 ? totalEngagedViews : totalViews;
   const overallEngagementRate =
-    totalViews > 0 ? Number(((totalEngagements / totalViews) * 100).toFixed(2)) : 0;
-  const likeToViewRatio = totalViews > 0 ? Number(((totalLikes / totalViews) * 100).toFixed(2)) : 0;
+    engagementDenom > 0 ? Number(((totalEngagements / engagementDenom) * 100).toFixed(2)) : 0;
+  const likeToViewRatio =
+    engagementDenom > 0 ? Number(((totalLikes / engagementDenom) * 100).toFixed(2)) : 0;
 
   const topVideo =
     enrichedVideos.length > 0
@@ -688,6 +717,8 @@ async function generateRoute66Report(type) {
     totalDurationSec,
     totalDurationFormatted: formatDuration(totalDurationSec),
     totalViews,
+    totalEngagedViews: totalEngagedViews > 0 ? totalEngagedViews : null,
+    engagementBasis: totalEngagedViews > 0 ? "engaged_views" : "views",
     avgViewsPerVideo: videoCount > 0 ? Math.round(totalViews / videoCount) : 0,
     medianViewsPerVideo: calculateMedian(viewCounts),
     totalWatchMinutes: Math.round(totalWatchMinutes),
@@ -783,6 +814,9 @@ function buildReportCsv(report) {
   pushRow(["Total Videos", s.videoCount ?? 0]);
   pushRow(["Total Series Runtime", s.totalDurationFormatted || "0:00"]);
   pushRow(["Total Views", s.totalViews ?? 0]);
+  if (s.totalEngagedViews != null) {
+    pushRow(["Total Engaged Views", s.totalEngagedViews]);
+  }
   pushRow(["Average Views per Video", s.avgViewsPerVideo ?? 0]);
   pushRow(["Median Views per Video", s.medianViewsPerVideo ?? 0]);
   pushRow(["Total Watch Time (Hours)", s.totalWatchHours ?? 0]);

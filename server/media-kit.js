@@ -511,24 +511,44 @@ async function generateMediaKitSnapshot(onProgress = () => {}) {
   const effectiveEndDateObj = new Date(`${effectiveEnd}T00:00:00Z`);
   const t90Start = formatDateStr(new Date(effectiveEndDateObj.getTime() - 90 * 86400000));
 
-  const t90VideoRes = await queryLongFormOnly(
+  let t90HasEngaged = true;
+  let t90VideoRes = await queryLongFormOnly(
     {
       ids: "channel==MINE",
       startDate: t90Start,
       endDate: effectiveEnd,
       dimensions: "video",
-      metrics: "views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,comments,shares",
+      metrics: "views,engagedViews,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,comments,shares",
       sort: "-views",
       maxResults: 500,
     },
-    "Trailing 90 Days Per-Video"
+    "Trailing 90 Days Per-Video (with engagedViews)"
   );
+
+  if (!t90VideoRes) {
+    t90HasEngaged = false;
+    t90VideoRes = await queryLongFormOnly(
+      {
+        ids: "channel==MINE",
+        startDate: t90Start,
+        endDate: effectiveEnd,
+        dimensions: "video",
+        metrics: "views,estimatedMinutesWatched,averageViewDuration,averageViewPercentage,likes,comments,shares",
+        sort: "-views",
+        maxResults: 500,
+      },
+      "Trailing 90 Days Per-Video"
+    );
+  }
 
   const videoPerfMap = new Map();
   let trailing90d = null;
 
   if (t90VideoRes?.rows && t90VideoRes.rows.length > 0) {
+    const offset = t90HasEngaged ? 1 : 0;
     let totalLongViews = 0;
+    let totalLongEngagedViews = 0;
+    let totalLongWeightViews = 0;
     let totalLongMinutes = 0;
     let totalLongLikes = 0;
     let totalLongComments = 0;
@@ -539,15 +559,18 @@ async function generateMediaKitSnapshot(onProgress = () => {}) {
     for (const r of t90VideoRes.rows) {
       const vId = r[0];
       const vViews = r[1] || 0;
-      const vMin = r[2] || 0;
-      const vAvd = r[3] || 0;
-      const vAvp = r[4] || 0;
-      const vLikes = r[5] || 0;
-      const vComments = r[6] || 0;
-      const vShares = r[7] || 0;
+      const vEngaged = t90HasEngaged && r[2] != null ? r[2] : null;
+      const vWeight = vEngaged != null && vEngaged > 0 ? vEngaged : vViews;
+      const vMin = r[2 + offset] || 0;
+      const vAvd = r[3 + offset] || 0;
+      const vAvp = r[4 + offset] || 0;
+      const vLikes = r[5 + offset] || 0;
+      const vComments = r[6 + offset] || 0;
+      const vShares = r[7 + offset] || 0;
 
       videoPerfMap.set(vId, {
         views90d: vViews,
+        engagedViews90d: vEngaged,
         watchMinutes90d: vMin,
         avgRetentionPct: vAvp != null ? Number(vAvp.toFixed(1)) : null,
       });
@@ -556,26 +579,32 @@ async function generateMediaKitSnapshot(onProgress = () => {}) {
       // content; only exclude videos we know for certain are unlisted/private.
       if (!nonPublicVideoIds.has(vId)) {
         totalLongViews += vViews;
+        if (vEngaged != null && vEngaged > 0) totalLongEngagedViews += vEngaged;
+        totalLongWeightViews += vWeight;
         totalLongMinutes += vMin;
         totalLongLikes += vLikes;
         totalLongComments += vComments;
         totalLongShares += vShares;
-        weightedAvpSum += vViews * vAvp;
-        weightedAvdSum += vViews * vAvd;
+        weightedAvpSum += vWeight * vAvp;
+        weightedAvdSum += vWeight * vAvd;
       }
     }
 
     if (totalLongViews > 0) {
       const totalEngagement = totalLongLikes + totalLongComments + totalLongShares;
+      const engagementDenom = totalLongEngagedViews > 0 ? totalLongEngagedViews : totalLongViews;
+      const retentionDenom = totalLongWeightViews > 0 ? totalLongWeightViews : totalLongViews;
       trailing90d = {
         views: totalLongViews,
+        engagedViews: totalLongEngagedViews > 0 ? totalLongEngagedViews : null,
         watchHours: Math.round(totalLongMinutes / 60),
-        avgViewDurationSec: Math.round(weightedAvdSum / totalLongViews),
-        avgViewPercentage: Number((weightedAvpSum / totalLongViews).toFixed(1)),
+        avgViewDurationSec: Math.round(weightedAvdSum / retentionDenom),
+        avgViewPercentage: Number((weightedAvpSum / retentionDenom).toFixed(1)),
         likes: totalLongLikes,
         comments: totalLongComments,
         shares: totalLongShares,
-        engagementRate: Number(((totalEngagement / totalLongViews) * 100).toFixed(2)),
+        engagementRate: Number(((totalEngagement / engagementDenom) * 100).toFixed(2)),
+        engagementBasis: totalLongEngagedViews > 0 ? "engaged_views" : "views",
       };
     }
   }
@@ -882,8 +911,13 @@ async function generateMediaKitSnapshot(onProgress = () => {}) {
   const views28dPercentiles = calculatePercentiles(views28dList);
 
   // 10. Derived: Evergreen Multiple (views_365d / views_28d)
+  // Prefer videos whose 28d and 365d windows both sit on the same side of
+  // YouTube's 2026-08-24 first-frame view counting update so the long-tail
+  // ratio is not inflated by comparing legacy 28d views against first-frame 365d views.
   const evergreenVideos = db.prepare(`
-    SELECT views_28d, views_365d
+    SELECT views_28d, views_365d, published_at,
+           date(published_at) AS pub_date,
+           date(published_at, '+364 days') AS end_365d
     FROM video_28day_views
     WHERE views_28d > 0
       AND views_365d IS NOT NULL
@@ -892,7 +926,11 @@ async function generateMediaKitSnapshot(onProgress = () => {}) {
 
   let longTailMultiple = null;
   if (evergreenVideos.length > 0) {
-    const multiples = evergreenVideos.map((v) => v.views_365d / v.views_28d);
+    const sameRegime = evergreenVideos.filter(
+      (v) => v.end_365d < "2026-08-24" || v.pub_date >= "2026-08-24"
+    );
+    const pool = sameRegime.length >= 5 ? sameRegime : evergreenVideos;
+    const multiples = pool.map((v) => v.views_365d / v.views_28d);
     const p = calculatePercentiles(multiples);
     if (p && p.median != null) {
       longTailMultiple = Number(p.median.toFixed(2));

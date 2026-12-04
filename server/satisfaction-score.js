@@ -58,20 +58,31 @@ function expectedRetention(durationSec, basis = "lifetime") {
   return Number(expected.toFixed(1));
 }
 
-function computeCoreAudienceIntensity({ likes, comments, shares, views }) {
-  if (!views || views <= 0) return null;
-  return Number((((likes || 0) + (comments || 0) + (shares || 0)) / views * 100).toFixed(1));
+function resolveIntentionalViews(views, engagedViews) {
+  if (engagedViews != null && Number.isFinite(engagedViews) && engagedViews > 0) {
+    return engagedViews;
+  }
+  return views;
+}
+
+function computeCoreAudienceIntensity({ likes, comments, shares, views, engagedViews }) {
+  const denom = resolveIntentionalViews(views, engagedViews);
+  if (!denom || denom <= 0) return null;
+  return Number((((likes || 0) + (comments || 0) + (shares || 0)) / denom * 100).toFixed(1));
 }
 
 const computeEngagementRate = computeCoreAudienceIntensity;
 
-function computeSubConversionRate({ netSubs, views }) {
-  if (netSubs == null || !views || views <= 0) return null;
-  return Number((netSubs / views * 100).toFixed(3));
+function computeSubConversionRate({ netSubs, views, engagedViews }) {
+  const denom = resolveIntentionalViews(views, engagedViews);
+  if (netSubs == null || !denom || denom <= 0) return null;
+  return Number((netSubs / denom * 100).toFixed(3));
 }
 
-function scoreSatisfaction({ retentionPct, durationSec, subConversionRate, views, basis = "lifetime" }) {
-  if (views == null || views < CALIBRATION.minViewsToScore) {
+function scoreSatisfaction({ retentionPct, durationSec, subConversionRate, views, engagedViews, basis = "lifetime" }) {
+  const hasEngagedViews = engagedViews != null && Number.isFinite(engagedViews) && engagedViews > 0;
+  const effectiveViews = hasEngagedViews ? engagedViews : views;
+  if (effectiveViews == null || effectiveViews < CALIBRATION.minViewsToScore) {
     return null;
   }
   if (retentionPct == null || !Number.isFinite(retentionPct)) {
@@ -134,7 +145,8 @@ function scoreSatisfaction({ retentionPct, durationSec, subConversionRate, views
     score,
     scoreVersion: SCORE_VERSION,
     partial,
-    confidence: views < CALIBRATION.minViewsConfident ? "low" : "high",
+    confidence: effectiveViews < CALIBRATION.minViewsConfident ? "low" : "high",
+    viewsBasis: hasEngagedViews ? "engaged_views" : "views",
     components: {
       retention: {
         value: Number(retentionPct.toFixed(1)),
@@ -152,13 +164,14 @@ function scoreSatisfaction({ retentionPct, durationSec, subConversionRate, views
 }
 
 const METHODOLOGY_NOTE =
-  "Composite of two measured signals calibrated to the channel's long-form library (fitted on 2026-09-13 across 520 videos): retention scored against a duration-adjusted baseline (weight 70%) and net subscriber conversion per view (weight 30%). Engagement rate is reported separately as Core-Audience Intensity because engaged actions mechanically measure audience reach rather than viewer satisfaction. A net subscriber loss scores below neutral (50). YouTube never exposes its internal viewer-satisfaction survey score to creators, so this is a disclosed proxy, not an official YouTube metric.";
+  "Composite of two measured signals calibrated to the channel's long-form library (fitted on 2026-09-13 across 520 videos): retention scored against a duration-adjusted baseline (weight 70%) and net subscriber conversion per engaged view (weight 30%). Following YouTube's August 24, 2026 shift to first-frame public view counting, rate denominators and minimum-view confidence gates use engagedViews when available from YouTube Analytics so muted Home-feed hover auto-plays do not dilute historical calibration. Engagement rate is reported separately as Core-Audience Intensity because engaged actions mechanically measure audience reach rather than viewer satisfaction. A net subscriber loss scores below neutral (50). YouTube never exposes its internal viewer-satisfaction survey score to creators, so this is a disclosed proxy, not an official YouTube metric.";
 
 module.exports = {
   SCORE_VERSION,
   CALIBRATION,
   expectedRetention,
   scoreSatisfaction,
+  resolveIntentionalViews,
   computeCoreAudienceIntensity,
   computeEngagementRate,
   computeSubConversionRate,

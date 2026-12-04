@@ -9,6 +9,9 @@ const { getGeminiApiKey } = require("./gemini");
 // How many runs to keep per competitor before pruning the oldest.
 const MAX_REPORTS_PER_COMPETITOR = 12;
 
+// Date YouTube shifted public viewCount across long-form VOD to first-frame exposure.
+const YT_FIRST_FRAME_VIEW_UPDATE_DATE = "2026-08-24";
+
 // ---------------------------------------------------------------------------
 // Executive narrative.
 //
@@ -57,7 +60,7 @@ function buildCompetitorDataBlock({ duoChannel, competitorChannel, outlierProfil
   if (sideBySide.engagement) {
     const e = sideBySide.engagement;
     parts.push("");
-    parts.push("ENGAGEMENT RATE (per 1,000 views — separates packaging wins from content wins):");
+    parts.push("ENGAGEMENT RATE (per 1,000 public views — separates packaging wins from content wins; note that since 2026-08-24 YouTube public views count first-frame playback starts across both channels):");
     parts.push(`- Duo: ${e.duo.likesPer1k} likes, ${e.duo.commentsPer1k} comments`);
     parts.push(`- Competitor: ${e.competitor.likesPer1k} likes, ${e.competitor.commentsPer1k} comments`);
   }
@@ -136,8 +139,9 @@ function buildCompetitorDataBlock({ duoChannel, competitorChannel, outlierProfil
 
   parts.push("");
   parts.push("WHAT THIS ANALYSIS CANNOT SEE — never estimate or invent these for the competitor:");
-  parts.push("- Their retention, average percentage viewed, impressions, and click-through rate.");
+  parts.push("- Their Engaged Views, retention, average percentage viewed, impressions, and click-through rate.");
   parts.push("- Their traffic sources and subscriber conversion.");
+  parts.push("- YOUTUBE VIEW MODEL NOTE (2026-08-24): Beginning August 24, 2026, YouTube shifted public viewCount across long-form videos to first-frame exposure (including muted Home hover auto-plays) without retroactively adjusting older uploads. Competitor Engaged Views are private to YouTube Studio. Do not misread post-August-2026 public view lifts or lower likes-per-1k-views as sudden audience shifts when comparing across that date boundary.");
   parts.push("- Anything about videos outside the period analysed.");
 
   return parts.join("\n");
@@ -863,6 +867,23 @@ function evaluateReplicability(outlier, allCompetitorVideos, competitorSubs, duo
       badge: `🏔️ ${subRatio}x Sub Scale Advantage`,
       detail: `Competitor has ${competitorSubs.toLocaleString()} subscribers (${subRatio}x our size). Built-in browse velocity on upload may not transfer directly to our current subscriber base.`,
     });
+  }
+
+  // 5. YouTube Aug 24, 2026 first-frame public view model boundary check
+  const outlierPubDateStr = (outlier.publishedAt || "").substring(0, 10);
+  if (outlierPubDateStr >= YT_FIRST_FRAME_VIEW_UPDATE_DATE) {
+    const idx = allCompetitorVideos.findIndex((v) => v.youtubeId === outlier.youtubeId);
+    const priorWindow = idx > 0 ? allCompetitorVideos.slice(Math.max(0, idx - 10), idx) : [];
+    const preShiftCount = priorWindow.filter((v) => (v.publishedAt || "").substring(0, 10) < YT_FIRST_FRAME_VIEW_UPDATE_DATE).length;
+    if (priorWindow.length > 0 && preShiftCount > priorWindow.length / 2) {
+      flags.push({
+        type: "view_model_shift",
+        label: "Crosses Aug 2026 View Update",
+        color: "amber",
+        badge: "📊 Post-Aug 24 First-Frame Baseline",
+        detail: `Published after YouTube's Aug 24, 2026 shift to first-frame public views while ${preShiftCount}/${priorWindow.length} baseline videos used legacy view counting. Part of the multiplier may reflect first-frame auto-play counting.`,
+      });
+    }
   }
 
   if (flags.length === 0) {

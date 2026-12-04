@@ -543,7 +543,7 @@ export default function ChannelHealth({ currentUser, onSelectVideoForAudit }) {
       </div>
 
       {/* 2. Flags for Review Bar */}
-      {flags && (flags.underperformingCount > 0 || flags.pendingAiCount > 0 || flags.needsReviewCount > 0 || flags.uncategorisedCount > 0 || flags.unknownDurationCount > 0 || flags.decliningCategories.length > 0) && (
+      {flags && (flags.underperformingCount > 0 || flags.pendingAiCount > 0 || flags.needsReviewCount > 0 || flags.uncategorisedCount > 0 || flags.unknownDurationCount > 0 || flags.decliningCategories.length > 0 || flags.crossesViewModelUpdate) && (
         <div className="bg-amber-950/30 border border-amber-500/30 rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 shrink-0">
@@ -552,6 +552,11 @@ export default function ChannelHealth({ currentUser, onSelectVideoForAudit }) {
             <div>
               <div className="text-xs font-bold text-amber-200">Diagnostics & Flags For Review</div>
               <div className="text-[11px] text-amber-300/80 mt-0.5 flex flex-wrap gap-x-4 gap-y-1">
+                {flags.crossesViewModelUpdate && (
+                  <span>
+                    📊 <b>Crosses Aug 24, 2026 YouTube view update:</b> public Total Views shifted to first-frame counting on 2026-08-24; compare Engaged Views, Watch Time, and Retention across this boundary.
+                  </span>
+                )}
                 {flags.decliningCategories.length > 0 && (
                   <span>
                     ⚠️ <b>{flags.decliningCategories.map((c) => c.name).join(", ")}</b> had fewer uploads than the prior period.
@@ -654,6 +659,7 @@ export default function ChannelHealth({ currentUser, onSelectVideoForAudit }) {
               available={satisfactionScore.available}
               videosScored={satisfactionScore.videosScored}
               coverage={satisfactionScore.coverage}
+              viewsBasis={satisfactionScore.viewsBasis}
               scoreVersion={satisfactionScore.scoreVersion}
             />
 
@@ -1458,7 +1464,7 @@ export default function ChannelHealth({ currentUser, onSelectVideoForAudit }) {
 // Headline badge for the Viewer Satisfaction Score. Colors by band (>=70
 // strong, >=40 mixed, below that soft) rather than a fixed pass/fail line,
 // since the underlying scale is a disclosed heuristic, not an official cutoff.
-function SatisfactionScoreBadge({ score, scoreDelta, available, videosScored, coverage, scoreVersion }) {
+function SatisfactionScoreBadge({ score, scoreDelta, available, videosScored, coverage, viewsBasis, scoreVersion }) {
   const isLegacy = available && score != null && (!scoreVersion || scoreVersion < 2);
 
   if (!available || score == null) {
@@ -1506,7 +1512,7 @@ function SatisfactionScoreBadge({ score, scoreDelta, available, videosScored, co
       )}
       {!isLegacy && videosScored != null && coverage != null && (
         <div className="text-[10px] text-slate-400 mt-2 border-t border-slate-800/80 pt-2 w-full text-center leading-tight">
-          Across {videosScored} long-form videos &middot; {Math.round(coverage * 100)}% of window views
+          Across {videosScored} long-form videos &middot; {Math.round(coverage * 100)}% of window {viewsBasis === "engaged_views" ? "engaged views" : "views"}
         </div>
       )}
     </div>
@@ -1566,6 +1572,11 @@ function ScoreCard({ metric, icon: Icon, accent, suffix = "", signed = false }) 
         ) : (
           <div className="text-[10px] text-slate-500 mt-1 leading-snug">
             {metric.note || (available ? "No prior period to compare" : "Not available")}
+          </div>
+        )}
+        {available && metric.subNote && (
+          <div className="text-[10px] text-cyan-300/80 font-medium mt-1 leading-snug">
+            {metric.subNote}
           </div>
         )}
       </div>
